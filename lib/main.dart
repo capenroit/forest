@@ -3,13 +3,13 @@ import 'package:flutter/services.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'dart:async';
 
+import 'screens/data_loading_screen.dart';
 import 'screens/login_screen.dart';
 import 'screens/reset_password_screen.dart';
 import 'home_screen.dart';
 import 'service/api_service.dart';
 import 'service/auth_session.dart';
 import 'service/map_tile_cache_service.dart';
-import 'service/offline_sync_service.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -83,7 +83,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
       if (session != null) {
         // Session exists, load user profile
         await _loadUserProfile(session.user.id);
-        return const HomeScreen();
+        return screenAfterSignIn();
       }
     } catch (e) {
       // Error loading profile, show login
@@ -104,10 +104,6 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
         final profile = AppUser.fromJson(profileData, id: userId);
         AuthSession.currentUser = profile;
         await AuthSession.cacheUser(profile);
-        // Reaching here proves we're online — warm the offline caches in
-        // the background so the app has something to work with if
-        // connectivity drops later. Never blocks the dashboard.
-        OfflineSyncService.warmCache().ignore();
         return;
       }
     } catch (_) {

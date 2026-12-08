@@ -136,7 +136,7 @@ class _CapizFloraFaunaRecentActivityPageState
       });
     } catch (e) {
       // Live fetch failed — most likely offline. Fall back to the rows
-      // OfflineSyncService.warmCache() (or this page's own last successful
+      // the login data download (or this page's own last successful
       // load) cached, instead of leaving the screen blank/erroring when
       // there's perfectly good cached data to show.
       final cachedRows =

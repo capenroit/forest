@@ -8,6 +8,7 @@ import '../screens/manage_members_page.dart';
 import '../screens/mangrove_planting_activity_page.dart';
 import '../screens/mangrove_survival_monitoring_page.dart';
 import '../screens/marine_protected_area_page.dart';
+import '../screens/nursery_attendant_accomplishment_page.dart';
 import '../screens/report_page.dart';
 import '../screens/seed_for_forest_recent_activity_page.dart';
 import '../screens/seedling_inventory_page.dart';
@@ -426,6 +427,15 @@ class _SidePanelState extends State<SidePanel> {
         Navigator.push(
           context,
           MaterialPageRoute(builder: (_) => const ReportPage()),
+        );
+      }),
+      _buildNavItem(Icons.emoji_events, "Attendant Accomplishments", () {
+        Navigator.pop(context);
+        Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (_) => const NurseryAttendantAccomplishmentPage(),
+          ),
         );
       }),
     ];

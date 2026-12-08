@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../service/api_service.dart';
 import '../service/auth_session.dart';
 import '../service/offline_sync_service.dart';
+import '../widget/dispose_with_dialog.dart';
 
 class SettingMangrovePage extends StatefulWidget {
   const SettingMangrovePage({super.key});
@@ -57,7 +58,10 @@ class _SettingMangrovePageState extends State<SettingMangrovePage> {
 
     await showDialog<void>(
       context: context,
-      builder: (dialogContext) {
+      builder: disposeWithDialog(() {
+        nameController.dispose();
+        detailsController.dispose();
+      }, (dialogContext) {
         return Dialog(
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
           insetPadding: const EdgeInsets.all(16),
@@ -245,11 +249,8 @@ class _SettingMangrovePageState extends State<SettingMangrovePage> {
             ),
           ),
         );
-      },
+      }),
     );
-
-    nameController.dispose();
-    detailsController.dispose();
   }
 
   Future<void> _addMangroveSpecies({
@@ -326,7 +327,10 @@ class _SettingMangrovePageState extends State<SettingMangrovePage> {
 
     await showDialog<void>(
       context: context,
-      builder: (dialogContext) {
+      builder: disposeWithDialog(() {
+        nameController.dispose();
+        detailsController.dispose();
+      }, (dialogContext) {
         return AlertDialog(
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
           title: const Text('Edit Mangrove Species'),
@@ -385,11 +389,8 @@ class _SettingMangrovePageState extends State<SettingMangrovePage> {
             ),
           ],
         );
-      },
+      }),
     );
-
-    nameController.dispose();
-    detailsController.dispose();
   }
 
   Future<void> _confirmDeleteMangrove(Map<String, dynamic> row) async {

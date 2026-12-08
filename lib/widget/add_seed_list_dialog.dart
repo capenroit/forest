@@ -8,7 +8,12 @@ class AddSeedListDialog extends StatefulWidget {
     super.key,
     required this.seedInventory,
     required this.onAdd,
+    this.title = 'Add Seed List',
+    this.addLabel = 'Add Seed',
   });
+
+  final String title;
+  final String addLabel;
 
   final List<LookupOption> seedInventory;
   final ValueChanged<SeedDetail> onAdd;
@@ -91,22 +96,22 @@ class _AddSeedListDialogState extends State<AddSeedListDialog> {
                 ),
               ),
               padding: const EdgeInsets.all(18),
-              child: const Row(
+              child: Row(
                 children: [
-                  Icon(Icons.playlist_add, color: Colors.white, size: 24),
-                  SizedBox(width: 12),
+                  const Icon(Icons.playlist_add, color: Colors.white, size: 24),
+                  const SizedBox(width: 12),
                   Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'Add Seed List',
-                        style: TextStyle(
+                        widget.title,
+                        style: const TextStyle(
                           fontSize: 16,
                           fontWeight: FontWeight.w700,
                           color: Colors.white,
                         ),
                       ),
-                      Text(
+                      const Text(
                         'Set species name and count',
                         style: TextStyle(fontSize: 11, color: Colors.white70),
                       ),
@@ -216,7 +221,7 @@ class _AddSeedListDialogState extends State<AddSeedListDialog> {
                                   borderRadius: BorderRadius.circular(8),
                                 ),
                               ),
-                              child: const Text('Add Seed'),
+                              child: Text(widget.addLabel),
                             ),
                           ),
                         ],

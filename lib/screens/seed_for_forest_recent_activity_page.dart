@@ -9,6 +9,7 @@ import '../service/auth_session.dart';
 import '../service/offline_sync_service.dart';
 import '../service/seedling_list_service.dart';
 import '../widget/side_panel.dart';
+import '../service/seed_options_service.dart';
 
 class SeedForForestRecentActivityPage extends StatefulWidget {
   const SeedForForestRecentActivityPage({super.key});
@@ -51,7 +52,7 @@ class _SeedForForestRecentActivityPageState
       activities = await _loadRecentActivities();
     } catch (e) {
       // Live fetch failed — most likely offline. Fall back to the rows
-      // cached from this page's own last successful load (or warmCache())
+      // cached from this page's own last successful load (or the login data download)
       // instead of leaving the list empty when there's perfectly good
       // cached data to show.
       final cachedRows =
@@ -388,6 +389,17 @@ class _SeedForForestRecentActivityPageState
     final localId = (item['localId'] ?? '').toString();
     if (localId.isEmpty) return;
     final payload = Map<String, dynamic>.from(item['payload'] as Map? ?? {});
+    final header = payload['headerPayload'] as Map?;
+    // The edit form here can't keep the seed / seedling split.
+    if (header?['status'] == 'ACCOMPLISHMENT') {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+              'Accomplishment records cannot be edited. Delete and add it again.'),
+        ),
+      );
+      return;
+    }
     await _openAddDialog(pendingLocalId: localId, pendingPayload: payload);
   }
 
@@ -576,18 +588,8 @@ class _SeedForForestRecentActivityPageState
 
     final Map<int, String> mangroveNameById = {};
     if (mangroveSeedIds.isNotEmpty) {
-      final mangroveRows = await _supabase
-          .from('mangrove_list')
-          .select('id, name')
-          .inFilter('id', mangroveSeedIds.toList());
-
-      for (final row
-          in (mangroveRows as List<dynamic>).cast<Map<String, dynamic>>()) {
-        final id = (row['id'] as num?)?.toInt();
-        final name = (row['name'] ?? '').toString();
-        if (id != null) {
-          mangroveNameById[id] = name;
-        }
+      for (final option in await SeedOptionsService.mangroves()) {
+        mangroveNameById[option.id] = option.name;
       }
     }
 
@@ -1349,9 +1351,14 @@ class _RecentActivityCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isPlantable = activity.status.toUpperCase() == 'PLANTABLE';
+    // Accomplishment records can only be removed: changing their status
+    // would send them to Propagated Seeds.
+    final isAccomplishment =
+        activity.status.toUpperCase() == 'ACCOMPLISHMENT';
     final statusColor = switch (activity.status.toUpperCase()) {
       'PLANTABLE' => const Color(0xFF1B8B5E),
       'PROPAGATED' => const Color(0xFFB07C1F),
+      'ACCOMPLISHMENT' => const Color(0xFF2E7DD7),
       _ => const Color(0xFF6B7280),
     };
 
@@ -1372,7 +1379,7 @@ class _RecentActivityCard extends StatelessWidget {
         borderRadius: BorderRadius.circular(16),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
-          onTap: isPlantable ? null : onStatusTap,
+          onTap: isPlantable || isAccomplishment ? null : onStatusTap,
           child: Padding(
             padding: const EdgeInsets.all(16),
             child: Column(
@@ -1384,7 +1391,9 @@ class _RecentActivityCard extends StatelessWidget {
                     Expanded(
                       flex: 3,
                       child: _RowColumn(
-                        label: 'Donor Name',
+                        label: isAccomplishment
+                            ? 'Nursery Attendant'
+                            : 'Donor Name',
                         value: activity.donorName,
                         valueMaxLines: 2,
                       ),
@@ -1401,7 +1410,9 @@ class _RecentActivityCard extends StatelessWidget {
                     Expanded(
                       flex: 2,
                       child: _RowColumn(
-                        label: 'Total Seed Donated',
+                        label: isAccomplishment
+                            ? 'Seeds Collected'
+                            : 'Total Seed Donated',
                         value: activity.totalCount.toString(),
                         valueColor: const Color(0xFF1B8B5E),
                       ),
@@ -1429,7 +1440,9 @@ class _RecentActivityCard extends StatelessWidget {
                         }
                       },
                       itemBuilder: (context) => [
-                        const PopupMenuItem(value: 'edit', child: Text('Edit')),
+                        if (!isAccomplishment)
+                          const PopupMenuItem(
+                              value: 'edit', child: Text('Edit')),
                         // Only the record's creator or an admin can delete it.
                         if (AuthSession.canDelete(activity.userId))
                           const PopupMenuItem(

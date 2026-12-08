@@ -23,13 +23,14 @@ class PhotoUploadService {
   /// the storage reference the `photo` rows expect
   /// (`public/<bucket>/<objectPath>`).
   ///
-  /// On native platforms the local temp file is deleted afterwards; on web
-  /// there is nothing on disk to clean up.
+  /// On native platforms the local temp file is deleted afterwards unless
+  /// [deleteLocalFile] is false; on web there is nothing on disk to clean up.
   static Future<String> upload({
     required String bucket,
     required String objectPath,
     required String localPath,
     required String contentType,
+    bool deleteLocalFile = true,
   }) async {
     final bytes = await readBytes(localPath);
 
@@ -39,7 +40,7 @@ class PhotoUploadService {
           fileOptions: FileOptions(upsert: false, contentType: contentType),
         );
 
-    await _deleteTempFile(localPath);
+    if (deleteLocalFile) await _deleteTempFile(localPath);
 
     final encodedBucket = Uri.encodeComponent(bucket);
     return 'public/$encodedBucket/$objectPath';

@@ -20,6 +20,7 @@ import '../widget/export_options_dialog.dart';
 import '../widget/map_basemap.dart';
 import '../widget/polygon_calculator.dart';
 import '../widget/side_panel.dart';
+import '../widget/sync_button.dart';
 import '../widget/web_helper.dart' as web_helper;
 
 class CoastalDashboardPage extends StatefulWidget {
@@ -805,6 +806,16 @@ class _CoastalDashboardPageState extends State<CoastalDashboardPage> {
           'Coastal Resource Management Dashboard',
           style: TextStyle(color: Colors.white, fontSize: 16),
         ),
+        actions: [
+          SyncButton(
+            color: Colors.white,
+            onSynced: () {
+              if (!mounted) return;
+              _loadProjectTypes();
+              _refreshDashboard();
+            },
+          ),
+        ],
       ),
       drawer: widget.drawer ?? const SidePanel(),
       body: RefreshIndicator(

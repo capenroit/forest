@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import '../widget/side_panel.dart';
-import 'nursery_attendant_accomplishment_page.dart';
 import 'setting_mangrove_page.dart';
 import 'setting_nursery_attendant_page.dart';
 import 'setting_nursery_page.dart';
@@ -94,24 +93,6 @@ class _SettingsPageState extends State<SettingsPage> {
                   context,
                   MaterialPageRoute(
                     builder: (_) => const SettingNurseryAttendantPage(),
-                  ),
-                );
-              },
-            ),
-          ),
-          const SizedBox(height: 12),
-          Card(
-            child: ListTile(
-              leading: const Icon(Icons.emoji_events),
-              title: const Text('Attendant Accomplishments'),
-              subtitle: const Text('Seeds propagated per nursery attendant'),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () {
-                Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                    builder: (_) =>
-                        const NurseryAttendantAccomplishmentPage(),
                   ),
                 );
               },

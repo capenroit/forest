@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../service/auth_session.dart';
 import '../service/offline_sync_service.dart';
 import '../service/seedling_list_service.dart';
+import '../widget/dispose_with_dialog.dart';
 
 class SettingSeedlingPage extends StatefulWidget {
   const SettingSeedlingPage({super.key});
@@ -58,7 +59,10 @@ class _SettingSeedlingPageState extends State<SettingSeedlingPage> {
 
     await showDialog<void>(
       context: context,
-      builder: (dialogContext) {
+      builder: disposeWithDialog(() {
+        nameController.dispose();
+        detailsController.dispose();
+      }, (dialogContext) {
         return Dialog(
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
           insetPadding: const EdgeInsets.all(16),
@@ -246,11 +250,8 @@ class _SettingSeedlingPageState extends State<SettingSeedlingPage> {
             ),
           ),
         );
-      },
+      }),
     );
-
-    nameController.dispose();
-    detailsController.dispose();
   }
 
   Future<void> _addSeedling({
@@ -328,7 +329,10 @@ class _SettingSeedlingPageState extends State<SettingSeedlingPage> {
 
     await showDialog<void>(
       context: context,
-      builder: (dialogContext) {
+      builder: disposeWithDialog(() {
+        nameController.dispose();
+        detailsController.dispose();
+      }, (dialogContext) {
         return AlertDialog(
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
           title: const Text('Edit Seedling'),
@@ -387,11 +391,8 @@ class _SettingSeedlingPageState extends State<SettingSeedlingPage> {
             ),
           ],
         );
-      },
+      }),
     );
-
-    nameController.dispose();
-    detailsController.dispose();
   }
 
   Future<void> _confirmDeleteSeedling(Map<String, dynamic> row) async {

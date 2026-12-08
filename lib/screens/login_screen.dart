@@ -9,7 +9,9 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../home_screen.dart';
 import '../service/auth_session.dart';
 import '../service/offline_sync_service.dart';
+import 'data_loading_screen.dart';
 import 'signup_screen.dart';
+import '../widget/dispose_with_dialog.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -141,7 +143,9 @@ class _LoginScreenState extends State<LoginScreen> {
 
     final email = await showDialog<String>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
+      builder: disposeWithDialog(() {
+        controller.dispose();
+      }, (dialogContext) => AlertDialog(
         title: const Text('Reset password'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
@@ -177,10 +181,8 @@ class _LoginScreenState extends State<LoginScreen> {
             child: const Text('Send link'),
           ),
         ],
-      ),
+      )),
     );
-
-    controller.dispose();
 
     if (email == null || !mounted) return;
 
@@ -355,10 +357,6 @@ class _LoginScreenState extends State<LoginScreen> {
 
       await _saveCredentials(email, password);
       await AuthSession.cacheUser(profile);
-      // A successful sign-in proves we're online — warm the offline caches
-      // in the background so the app has something to work with if
-      // connectivity drops later. Never blocks navigation to the dashboard.
-      OfflineSyncService.warmCache().ignore();
 
       if (!mounted) {
         return;
@@ -377,7 +375,7 @@ class _LoginScreenState extends State<LoginScreen> {
       );
 
       Navigator.of(context).pushReplacement(
-        MaterialPageRoute(builder: (context) => const HomeScreen()),
+        MaterialPageRoute(builder: (context) => screenAfterSignIn()),
       );
     } on AuthException catch (error) {
       if (!mounted) {

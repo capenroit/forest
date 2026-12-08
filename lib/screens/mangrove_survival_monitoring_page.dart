@@ -17,6 +17,14 @@ class MangroveSurvivalMonitoringPage extends StatefulWidget {
       _MangroveSurvivalMonitoringPageState();
 }
 
+/// Downloads and caches this page's list ahead of time, so it is available
+/// offline even if the page was never opened. Throws if the download fails.
+Future<void> warmMangroveSurvivalCache() async {
+  await OfflineSyncService.cacheRecentRows(
+      'mangrove_survival_monitoring',
+      await _MangroveSurvivalMonitoringPageState._fetchMonitoringItems());
+}
+
 class _MangroveSurvivalMonitoringPageState
     extends State<MangroveSurvivalMonitoringPage> {
   static const int _mangrovePlantingProjectTypeId = 6;
@@ -525,6 +533,45 @@ class _MangroveSurvivalMonitoringPageState
     );
   }
 
+  static Future<List<Map<String, dynamic>>> _fetchMonitoringItems() async {
+    final items = await ApiService.getTreeSurvivalMonitoringRecords(
+      limit: 200,
+    );
+
+    final activityIds = items
+        .map((row) => (row['activity_id'] as num?)?.toInt())
+        .whereType<int>()
+        .toSet()
+        .toList();
+
+    final infoBySeqId = await ApiService.getTreeGrowingActivityInfoBySeqIds(
+      activityIds,
+    );
+
+    // tree_survival_monitoring rows aren't tagged with a project type of
+    // their own — activity_id just points into tree_growing, which is
+    // shared with Tree Growing (project_type_id 1). Only keep rows whose
+    // activity actually is a Mangrove Planting one (project_type_id 6).
+    final enrichedItems = items
+        .map((row) {
+          final activityId = (row['activity_id'] as num?)?.toInt();
+          final info = activityId != null ? infoBySeqId[activityId] : null;
+          return {
+            ...row,
+            'activity_name': info?['activity_name'],
+            'municipality': info?['municipality'],
+            'barangay': info?['barangay'],
+            '_project_type_id': info?['project_type_id'],
+          };
+        })
+        .where((row) => row['_project_type_id'] == 6)
+        .toList();
+
+    final mergedItems = _mergeRecordsByActivity(enrichedItems);
+
+    return mergedItems;
+  }
+
   Future<void> _loadRecentActivities({bool showLoader = true}) async {
     if (showLoader && mounted) {
       setState(() {
@@ -538,40 +585,7 @@ class _MangroveSurvivalMonitoringPageState
     final pendingFuture = _loadPendingItems();
 
     try {
-      final items = await ApiService.getTreeSurvivalMonitoringRecords(
-        limit: 200,
-      );
-
-      final activityIds = items
-          .map((row) => (row['activity_id'] as num?)?.toInt())
-          .whereType<int>()
-          .toSet()
-          .toList();
-
-      final infoBySeqId = await ApiService.getTreeGrowingActivityInfoBySeqIds(
-        activityIds,
-      );
-
-      // tree_survival_monitoring rows aren't tagged with a project type of
-      // their own — activity_id just points into tree_growing, which is
-      // shared with Tree Growing (project_type_id 1). Only keep rows whose
-      // activity actually is a Mangrove Planting one (project_type_id 6).
-      final enrichedItems = items
-          .map((row) {
-            final activityId = (row['activity_id'] as num?)?.toInt();
-            final info = activityId != null ? infoBySeqId[activityId] : null;
-            return {
-              ...row,
-              'activity_name': info?['activity_name'],
-              'municipality': info?['municipality'],
-              'barangay': info?['barangay'],
-              '_project_type_id': info?['project_type_id'],
-            };
-          })
-          .where((row) => row['_project_type_id'] == 6)
-          .toList();
-
-      final mergedItems = _mergeRecordsByActivity(enrichedItems);
+      final mergedItems = await _fetchMonitoringItems();
 
       // Keep the offline fallback cache current with what's on screen now,
       // so going offline mid-session still falls back to today's data.
@@ -611,7 +625,12 @@ class _MangroveSurvivalMonitoringPageState
       setState(() {
         _items
           ..clear()
-          ..addAll(cachedItems);
+          ..addAll(cachedItems.map((row) => {
+                ...row,
+                if (row['_group_rows'] is List)
+                  '_group_rows': List<Map<String, dynamic>>.from(
+                      row['_group_rows'] as List),
+              }));
         _isLoading = false;
         _errorMessage = null;
       });
@@ -702,7 +721,7 @@ class _MangroveSurvivalMonitoringPageState
   /// single monitoring submission produces several rows sharing the same
   /// activity, quarter, date, and updated_at. Merge those back into one
   /// card, summing the per-species survived counts.
-  List<Map<String, dynamic>> _mergeRecordsByActivity(
+  static List<Map<String, dynamic>> _mergeRecordsByActivity(
     List<Map<String, dynamic>> rows,
   ) {
     final merged = <String, Map<String, dynamic>>{};

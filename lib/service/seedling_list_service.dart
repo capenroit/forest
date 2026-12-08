@@ -5,6 +5,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'lookup_service.dart';
+import 'seed_options_service.dart';
 
 class SeedlingListService {
   final supabase = Supabase.instance.client;
@@ -45,7 +46,7 @@ class SeedlingListService {
   }
 
   /// Returns seedling names, serving from disk cache when offline.
-  Future<List<String>> getSeedlingNames() async {
+  Future<List<String>> getSeedlingNames({bool throwOnError = false}) async {
     await _loadCache();
 
     try {
@@ -80,6 +81,7 @@ class SeedlingListService {
       await _persistCache();
       return _cachedNames;
     } catch (_) {
+      if (throwOnError) rethrow;
       // Offline — return whatever is cached.
       return _cachedNames;
     }
@@ -89,29 +91,8 @@ class SeedlingListService {
   static List<String> getCachedNames() => List.unmodifiable(_cachedNames);
 
   /// Returns seedling lookup options with ids for saving foreign keys.
-  Future<List<LookupOption>> getSeedlingOptions() async {
-    try {
-      final response = await supabase
-          .from('seedling_list')
-          .select('seq_id, seedling_name')
-          .order('seedling_name', ascending: true);
-
-      final options = (response as List<dynamic>)
-          .map(
-            (row) => LookupOption(
-              id: (row['seq_id'] as num).toInt(),
-              name: (row['seedling_name'] as String).trim(),
-            ),
-          )
-          .where((option) => option.name.isNotEmpty)
-          .toList();
-
-      options.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
-      return options;
-    } catch (_) {
-      return const <LookupOption>[];
-    }
-  }
+  Future<List<LookupOption>> getSeedlingOptions() =>
+      SeedOptionsService.seedlings();
 
   /// Adds a new seedling to the shared lookup table and local cache.
   Future<Map<String, dynamic>> addSeedlingName({

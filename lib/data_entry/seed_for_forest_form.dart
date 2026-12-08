@@ -7,6 +7,9 @@ import '../service/auth_session.dart';
 import '../service/lookup_service.dart';
 import '../service/offline_sync_service.dart';
 import '../service/seedling_list_service.dart';
+import '../service/seed_options_service.dart';
+
+enum _Purpose { seedForForest, accomplishment }
 
 class SeedForForestForm extends StatefulWidget {
   const SeedForForestForm({
@@ -20,6 +23,7 @@ class SeedForForestForm extends StatefulWidget {
     this.formTitle = 'Seed for a Forest Data Entry',
     this.formSubtitle = 'Record donor and seed list details',
     this.useMangroveSpeciesList = false,
+    this.showPurposeField = false,
     this.pendingLocalId,
     this.pendingPayload,
   });
@@ -71,6 +75,15 @@ class SeedForForestForm extends StatefulWidget {
   /// seedling_list.
   final bool useMangroveSpeciesList;
 
+  /// When true, the user first picks "Seed for a Forest" or
+  /// "Accomplishment", and nothing else is shown until they do.
+  ///
+  /// An accomplishment record lists seeds and seedlings collected. It is
+  /// saved with status ACCOMPLISHMENT so it never reaches the Propagated
+  /// Seeds list, and each seed_donation_data row is marked SEED or SEEDLING
+  /// in species_type. Requires [useNurseryAttendant].
+  final bool showPurposeField;
+
   @override
   State<SeedForForestForm> createState() => _SeedForForestFormState();
 }
@@ -83,6 +96,8 @@ class _SeedForForestFormState extends State<SeedForForestForm> {
   late TextEditingController _donorNameController;
   late TextEditingController _remarksController;
   final List<SeedDetail> _seedDetails = [];
+  final List<SeedDetail> _seedlingDetails = [];
+  _Purpose? _purpose;
   DateTime _date = DateTime.now();
   bool _isSaving = false;
 
@@ -195,15 +210,8 @@ class _SeedForForestFormState extends State<SeedForForestForm> {
     final Map<int, String> mangroveNameById = {};
     try {
       if (mangroveSeedIds.isNotEmpty) {
-        final mangroveRows = await _supabase
-            .from('mangrove_list')
-            .select('id, name')
-            .inFilter('id', mangroveSeedIds.toList());
-        for (final row in (mangroveRows as List<dynamic>)
-            .cast<Map<String, dynamic>>()) {
-          final id = (row['id'] as num?)?.toInt();
-          final name = (row['name'] ?? '').toString();
-          if (id != null) mangroveNameById[id] = name;
+        for (final option in await SeedOptionsService.mangroves()) {
+          mangroveNameById[option.id] = option.name;
         }
       }
     } catch (_) {
@@ -237,18 +245,8 @@ class _SeedForForestFormState extends State<SeedForForestForm> {
       // mangrove (CRM, div_type 2) vs. forest (FMS, div_type 1) — matching
       // useMangroveSpeciesList, which the caller already sets based on the
       // current user's division.
-      final rows = await _supabase
-          .from('seedling_nursery')
-          .select('seq_id, name')
-          .eq('div_type', widget.useMangroveSpeciesList ? 2 : 1);
-
-      final options = (rows as List<dynamic>)
-          .map((row) => LookupOption(
-                id: (row['seq_id'] as num).toInt(),
-                name: (row['name'] as String).trim(),
-              ))
-          .toList()
-        ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+      final options = await SeedOptionsService.nurseries(
+          widget.useMangroveSpeciesList ? 2 : 1);
 
       if (!mounted) return;
       setState(() {
@@ -292,20 +290,7 @@ class _SeedForForestFormState extends State<SeedForForestForm> {
 
     setState(() => _isLoadingAttendants = true);
     try {
-      final rows = await _supabase
-          .from('nursery_attendant')
-          .select('seq_id, name')
-          .eq('nursery_id', nurseryId)
-          .eq('status', 'Active');
-
-      final options = (rows as List<dynamic>)
-          .map((row) => LookupOption(
-                id: (row['seq_id'] as num).toInt(),
-                name: (row['name'] as String).trim(),
-              ))
-          .where((option) => option.name.isNotEmpty)
-          .toList()
-        ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+      final options = await SeedOptionsService.attendants(nurseryId);
 
       if (!mounted) return;
       setState(() {
@@ -338,28 +323,41 @@ class _SeedForForestFormState extends State<SeedForForestForm> {
     }
   }
 
-  Future<List<LookupOption>> _getMangroveSpeciesOptions() async {
-    try {
-      final rows =
-          await _supabase.from('mangrove_list').select('id, name').order('name');
-
-      return (rows as List<dynamic>)
-          .map((row) => LookupOption(
-                id: (row['id'] as num).toInt(),
-                name: (row['name'] as String).trim(),
-              ))
-          .where((option) => option.name.isNotEmpty)
-          .toList();
-    } catch (_) {
-      return const <LookupOption>[];
-    }
-  }
-
   @override
   void dispose() {
     _donorNameController.dispose();
     _remarksController.dispose();
     super.dispose();
+  }
+
+  bool get _isAccomplishment => _purpose == _Purpose.accomplishment;
+
+  bool get _awaitingPurpose => widget.showPurposeField && _purpose == null;
+
+  String get _attendantLabel =>
+      _isAccomplishment ? 'Nursery Attendant' : widget.donorFieldLabel;
+
+  Widget _buildPurposeDropdown() {
+    return DropdownButtonFormField<_Purpose>(
+      initialValue: _purpose,
+      isExpanded: true,
+      decoration: _modernInputDecoration(
+        label: 'Type',
+        hint: 'Choose what you are recording',
+        icon: Icons.category_outlined,
+      ),
+      items: const [
+        DropdownMenuItem(
+          value: _Purpose.seedForForest,
+          child: Text('Seed for a Forest'),
+        ),
+        DropdownMenuItem(
+          value: _Purpose.accomplishment,
+          child: Text('Accomplishment'),
+        ),
+      ],
+      onChanged: (value) => setState(() => _purpose = value),
+    );
   }
 
   Widget _buildNurseryDropdown() {
@@ -395,14 +393,14 @@ class _SeedForForestFormState extends State<SeedForForestForm> {
     return DropdownButtonFormField<LookupOption>(
       initialValue: _selectedAttendant,
       decoration: _modernInputDecoration(
-        label: widget.donorFieldLabel,
+        label: _attendantLabel,
         hint: noNurseryPicked
             ? 'Select a nursery first'
             : _isLoadingAttendants
                 ? 'Loading attendants...'
                 : rosterEmpty
                     ? 'No attendants for this nursery'
-                    : 'Select ${widget.donorFieldLabel.toLowerCase()}',
+                    : 'Select ${_attendantLabel.toLowerCase()}',
         icon: Icons.badge_outlined,
       ),
       items: _attendantOptions
@@ -535,10 +533,17 @@ class _SeedForForestFormState extends State<SeedForForestForm> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    if (widget.showPurposeField) ...[
+                      _buildPurposeDropdown(),
+                      const SizedBox(height: 14),
+                    ],
+                    if (!_awaitingPurpose) ...[
                     _buildSectionHeader(
-                      widget.showNurseryField
-                          ? 'Propagation Details'
-                          : 'Donor Details',
+                      _isAccomplishment
+                          ? 'Accomplishment Details'
+                          : widget.showNurseryField
+                              ? 'Propagation Details'
+                              : 'Donor Details',
                       Icons.person_outline_rounded,
                     ),
                     const SizedBox(height: 10),
@@ -581,7 +586,10 @@ class _SeedForForestFormState extends State<SeedForForestForm> {
                       ),
                     ),
                     const SizedBox(height: 14),
-                    _buildSectionHeader('Seed Details', Icons.grass_rounded),
+                    _buildSectionHeader(
+                      _isAccomplishment ? 'Seeds Collected' : 'Seed Details',
+                      Icons.grass_rounded,
+                    ),
                     const SizedBox(height: 10),
                     Container(
                       padding: const EdgeInsets.all(12),
@@ -681,7 +689,7 @@ class _SeedForForestFormState extends State<SeedForForestForm> {
                           SizedBox(
                             width: double.infinity,
                             child: OutlinedButton.icon(
-                              onPressed: _openAddSeedListDialog,
+                              onPressed: () => _openAddSeedListDialog(),
                               icon: const Icon(Icons.playlist_add),
                               label: const Text('Add Seed List'),
                               style: OutlinedButton.styleFrom(
@@ -696,6 +704,13 @@ class _SeedForForestFormState extends State<SeedForForestForm> {
                         ],
                       ),
                     ),
+                    if (_isAccomplishment) ...[
+                      const SizedBox(height: 14),
+                      _buildSectionHeader(
+                          'Seedlings Collected', Icons.park_outlined),
+                      const SizedBox(height: 10),
+                      _buildSeedlingList(),
+                    ],
                     const SizedBox(height: 14),
                     _buildSectionHeader('Schedule and Remarks', Icons.event_note_rounded),
                     const SizedBox(height: 10),
@@ -746,6 +761,7 @@ class _SeedForForestFormState extends State<SeedForForestForm> {
                         ],
                       ),
                     ),
+                    ],
                   ],
                 ),
               ),
@@ -785,7 +801,7 @@ class _SeedForForestFormState extends State<SeedForForestForm> {
                   const SizedBox(width: 12),
                   Expanded(
                     child: ElevatedButton(
-                      onPressed: _save,
+                      onPressed: _awaitingPurpose ? null : _save,
                       style: ElevatedButton.styleFrom(
                         minimumSize: const Size(double.infinity, 44),
                         backgroundColor: const Color(0xFF1B8B5E),
@@ -810,6 +826,62 @@ class _SeedForForestFormState extends State<SeedForForestForm> {
     );
   }
 
+  Widget _buildSeedlingList() {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF7FAF8),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: const Color(0xFFD7E6DE)),
+      ),
+      child: Column(
+        children: [
+          if (_seedlingDetails.isEmpty)
+            Text(
+              'No seedlings added yet.',
+              style: TextStyle(color: Colors.grey.shade600, fontSize: 13),
+            ),
+          for (final detail in _seedlingDetails)
+            Card(
+              color: Colors.white,
+              elevation: 0,
+              child: ListTile(
+                dense: true,
+                title: Text(
+                  detail.speciesName,
+                  style: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                subtitle: Text('Count: ${detail.speciesCount}'),
+                trailing: IconButton(
+                  onPressed: () =>
+                      setState(() => _seedlingDetails.remove(detail)),
+                  icon: const Icon(Icons.delete_outline),
+                  tooltip: 'Remove seedling',
+                ),
+              ),
+            ),
+          const SizedBox(height: 12),
+          OutlinedButton.icon(
+            onPressed: () => _openAddSeedListDialog(forSeedlings: true),
+            icon: const Icon(Icons.playlist_add),
+            label: const Text('Add Seedling List'),
+            style: OutlinedButton.styleFrom(
+              minimumSize: const Size(double.infinity, 44),
+              side: const BorderSide(color: Color(0xFF1B8B5E)),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(8),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _pickDate() async {
     final selected = await showDatePicker(
       context: context,
@@ -822,9 +894,9 @@ class _SeedForForestFormState extends State<SeedForForestForm> {
     }
   }
 
-  Future<void> _openAddSeedListDialog() async {
+  Future<void> _openAddSeedListDialog({bool forSeedlings = false}) async {
     final seedInventory = widget.useMangroveSpeciesList
-        ? await _getMangroveSpeciesOptions()
+        ? await SeedOptionsService.mangroves()
         : await _seedlingListService.getSeedlingOptions();
     if (!mounted) return;
     await showDialog<void>(
@@ -832,11 +904,13 @@ class _SeedForForestFormState extends State<SeedForForestForm> {
       barrierDismissible: false,
       builder: (dialogContext) => AddSeedListDialog(
         seedInventory: seedInventory,
+        title: forSeedlings ? 'Add Seedling List' : 'Add Seed List',
+        addLabel: forSeedlings ? 'Add Seedling' : 'Add Seed',
         onAdd: (detail) {
           Navigator.pop(dialogContext);
           if (!mounted) return;
           setState(() {
-            _seedDetails.add(detail);
+            (forSeedlings ? _seedlingDetails : _seedDetails).add(detail);
           });
         },
       ),
@@ -846,9 +920,14 @@ class _SeedForForestFormState extends State<SeedForForestForm> {
   Future<void> _save() async {
     if (_isSaving) return;
     if (!_formKey.currentState!.validate()) return;
-    if (_seedDetails.isEmpty) {
+    if (_seedDetails.isEmpty &&
+        !(_isAccomplishment && _seedlingDetails.isNotEmpty)) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please add at least one seed detail.')),
+        SnackBar(
+          content: Text(_isAccomplishment
+              ? 'Please add at least one seed or seedling.'
+              : 'Please add at least one seed detail.'),
+        ),
       );
       return;
     }
@@ -877,7 +956,7 @@ class _SeedForForestFormState extends State<SeedForForestForm> {
         'details': _remarksController.text.trim(),
         if (widget.showNurseryField) ...{
           'nursery_id': _selectedNursery!.id,
-          'status': 'PROPAGATED',
+          'status': _isAccomplishment ? 'ACCOMPLISHMENT' : 'PROPAGATED',
         },
         // The link that makes per-attendant accomplishment totals possible
         // (see the nursery_attendant_accomplishment view). donor_name above
@@ -891,11 +970,20 @@ class _SeedForForestFormState extends State<SeedForForestForm> {
       // the header row exists (added below for the online path, added by
       // OfflineSyncService._syncSeedForForest once it syncs for the
       // offline/pending paths).
-      final seedDetailRows = _seedDetails.map((detail) {
+      // total_count above counts seeds only, so the per-attendant seed
+      // totals aren't inflated by seedlings.
+      final items = [
+        for (final detail in _seedDetails)
+          (detail, _isAccomplishment ? 'SEED' : detail.speciesType),
+        if (_isAccomplishment)
+          for (final detail in _seedlingDetails) (detail, 'SEEDLING'),
+      ];
+      final seedDetailRows = items.map((item) {
+        final (detail, speciesType) = item;
         return {
           'seed_id': detail.seedId,
           'seed_count': detail.speciesCount,
-          'species_type': detail.speciesType,
+          'species_type': speciesType,
           // seed_id here points into mangrove_list, not seedling_list, when
           // this form was opened in mangrove mode — flag it so downstream
           // readers know which lookup table to resolve the name against.
@@ -1025,6 +1113,7 @@ class _SeedForForestFormState extends State<SeedForForestForm> {
           date: _date,
           totalCount: totalCount,
           remarks: _remarksController.text.trim(),
+          status: _isAccomplishment ? 'ACCOMPLISHMENT' : 'DONATED',
         ),
       );
 

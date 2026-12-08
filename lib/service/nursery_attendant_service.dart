@@ -131,6 +131,41 @@ class NurseryAttendantService {
     }
   }
 
+  /// Propagated seeds and plantable seedlings per attendant id.
+  ///
+  /// Worked out from seed_donation because the view's total_seeds also counts
+  /// Accomplishment records, which are never propagated.
+  static Future<Map<int, ({int propagated, int plantable})>>
+      getPropagationTotals(List<int> attendantIds) async {
+    final totals = <int, ({int propagated, int plantable})>{};
+    if (attendantIds.isEmpty) return totals;
+
+    // Paged: the server caps how many rows one request returns.
+    const pageSize = 1000;
+    for (var from = 0;; from += pageSize) {
+      final rows = await _client
+          .from('seed_donation')
+          .select('nursery_attendant_id, total_count, survive, status')
+          .inFilter('nursery_attendant_id', attendantIds)
+          .order('id', ascending: true)
+          .range(from, from + pageSize - 1);
+
+      for (final row in rows) {
+        if (row['status'] == 'ACCOMPLISHMENT') continue;
+        final id = (row['nursery_attendant_id'] as num).toInt();
+        final current = totals[id] ?? (propagated: 0, plantable: 0);
+        totals[id] = (
+          propagated:
+              current.propagated + ((row['total_count'] as num?)?.toInt() ?? 0),
+          plantable:
+              current.plantable + ((row['survive'] as num?)?.toInt() ?? 0),
+        );
+      }
+
+      if (rows.length < pageSize) return totals;
+    }
+  }
+
   /// Per-attendant propagation totals from the database view, which already
   /// does the aggregation and keeps attendants with nothing recorded at zero
   /// rather than dropping them.

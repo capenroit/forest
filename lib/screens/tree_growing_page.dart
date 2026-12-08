@@ -665,7 +665,7 @@ class _TreeGrowingPageState extends State<TreeGrowingPage> {
       final mapped = await _buildItems(plantings, dataByTreeGrowingId);
 
       // Keep the offline fallback cache current with what's on screen now,
-      // not just whatever warmCache() last saw at login — so going offline
+      // not just whatever the login data download last saw at login — so going offline
       // mid-session still falls back to today's data.
       unawaited(OfflineSyncService.cacheActivities(
           _treeGrowingProjectTypeId, plantings));
@@ -683,7 +683,7 @@ class _TreeGrowingPageState extends State<TreeGrowingPage> {
       });
     } catch (e) {
       // Live fetch failed — most likely offline. Fall back to the
-      // activities cache `OfflineSyncService.warmCache()` keeps for this
+      // activities cache `the login data download` keeps for this
       // project type (same 200-row window) instead of leaving the screen
       // blank/erroring when there's perfectly good cached data to show.
       final cachedPlantings =

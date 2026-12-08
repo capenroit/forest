@@ -3,9 +3,18 @@ import 'screens/dashboard_page.dart';
 import 'screens/coastal_dashboard_page.dart';
 import 'service/auth_session.dart';
 import 'widget/side_panel.dart';
+import 'widget/sync_button.dart';
 
-class HomeScreen extends StatelessWidget {
+class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
+
+  @override
+  State<HomeScreen> createState() => _HomeScreenState();
+}
+
+class _HomeScreenState extends State<HomeScreen> {
+  /// Changing the key rebuilds the dashboard so it reloads after a sync.
+  Key _dashboardKey = UniqueKey();
 
   @override
   Widget build(BuildContext context) {
@@ -19,9 +28,18 @@ class HomeScreen extends StatelessWidget {
     }
 
     return Scaffold(
-      appBar: AppBar(title: const Text("Dashboard")),
+      appBar: AppBar(
+        title: const Text("Dashboard"),
+        actions: [
+          SyncButton(
+            onSynced: () {
+              if (mounted) setState(() => _dashboardKey = UniqueKey());
+            },
+          ),
+        ],
+      ),
       drawer: const SidePanel(),
-      body: const DashboardPage(),
+      body: DashboardPage(key: _dashboardKey),
     );
   }
 }

@@ -4,6 +4,8 @@ import 'dart:io';
 import 'package:path_provider/path_provider.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'cache_file_lock.dart';
+
 class LookupOption {
   final int id;
   final String name;
@@ -142,7 +144,10 @@ class LookupService {
     }
   }
 
-  static Future<void> _persistDiskCache() async {
+  static Future<void> _persistDiskCache() =>
+      withCacheFileLock(_writeDiskCache);
+
+  static Future<void> _writeDiskCache() async {
     try {
       final file = await _cacheFile();
       final payload = <String, dynamic>{
@@ -225,6 +230,7 @@ class LookupService {
 
   static Future<List<LookupOption>> getMunicipalityOptions({
     bool refresh = false,
+    bool throwOnError = false,
   }) async {
     await _loadDiskCache();
 
@@ -247,6 +253,7 @@ class LookupService {
       await _persistDiskCache();
       return _cachedMunicipalityOptions;
     } catch (_) {
+      if (throwOnError) rethrow;
       _sortMunicipalityOptionsWithIdOneFirst();
       return _cachedMunicipalityOptions;
     }
@@ -291,7 +298,9 @@ class LookupService {
     }
   }
 
-  static Future<List<LookupOption>> getFloraClassificationOptions() async {
+  static Future<List<LookupOption>> getFloraClassificationOptions({
+    bool throwOnError = false,
+  }) async {
     await _loadDiskCache();
 
     try {
@@ -313,13 +322,16 @@ class LookupService {
       await _persistDiskCache();
       return _cachedFloraClassificationOptions;
     } catch (_) {
+      if (throwOnError) rethrow;
       // Offline or Supabase unavailable: fall back to whatever was cached
       // from the last successful fetch.
       return _cachedFloraClassificationOptions;
     }
   }
 
-  static Future<List<LookupOption>> getFaunaClassificationOptions() async {
+  static Future<List<LookupOption>> getFaunaClassificationOptions({
+    bool throwOnError = false,
+  }) async {
     await _loadDiskCache();
 
     try {
@@ -341,6 +353,7 @@ class LookupService {
       await _persistDiskCache();
       return _cachedFaunaClassificationOptions;
     } catch (_) {
+      if (throwOnError) rethrow;
       // Offline or Supabase unavailable: fall back to whatever was cached
       // from the last successful fetch.
       return _cachedFaunaClassificationOptions;
@@ -349,6 +362,7 @@ class LookupService {
 
   static Future<List<LookupOption>> getProjectTypeOptions({
     bool refresh = false,
+    bool throwOnError = false,
   }) async {
     await _loadDiskCache();
 
@@ -375,6 +389,7 @@ class LookupService {
       await _persistDiskCache();
       return _cachedProjectTypeOptions;
     } catch (_) {
+      if (throwOnError) rethrow;
       // Offline or Supabase unavailable: fall back to whatever was cached
       // from the last successful fetch.
       return _cachedProjectTypeOptions;
@@ -386,6 +401,7 @@ class LookupService {
   /// fields, not just id/name.
   static Future<List<Map<String, dynamic>>> getNurseryRows({
     bool refresh = false,
+    bool throwOnError = false,
   }) async {
     await _loadDiskCache();
 
@@ -406,6 +422,7 @@ class LookupService {
       await _persistDiskCache();
       return _cachedNurseryRows;
     } catch (_) {
+      if (throwOnError) rethrow;
       // Offline or Supabase unavailable: fall back to whatever was cached
       // from the last successful fetch.
       return _cachedNurseryRows;

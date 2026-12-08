@@ -4,6 +4,7 @@ import '../service/api_service.dart';
 import '../service/auth_session.dart';
 import '../service/nursery_attendant_service.dart';
 import '../service/offline_sync_service.dart';
+import '../widget/attendant_dialogs.dart';
 
 /// Manages the nursery attendant roster that feeds the "Propagated By"
 /// dropdown on the propagation form.
@@ -21,14 +22,15 @@ class SettingNurseryAttendantPage extends StatefulWidget {
 
 class _SettingNurseryAttendantPageState
     extends State<SettingNurseryAttendantPage> {
-  static const List<String> _statusOptions = ['Active', 'Inactive'];
-
   final TextEditingController _searchController = TextEditingController();
 
   bool _isLoading = true;
   bool _isSaving = false;
   String? _errorMessage;
   String _searchQuery = '';
+
+  /// Nursery the list is narrowed to; null shows all of them.
+  int? _nurseryFilterId;
 
   /// Nurseries this user may assign attendants to, by seq_id.
   Map<int, String> _nurseryNames = {};
@@ -72,6 +74,7 @@ class _SettingNurseryAttendantPageState
       if (!mounted) return;
       setState(() {
         _nurseryNames = visible;
+        if (!visible.containsKey(_nurseryFilterId)) _nurseryFilterId = null;
         _attendants = attendants;
         _isLoading = false;
       });
@@ -85,128 +88,20 @@ class _SettingNurseryAttendantPageState
   }
 
   Future<void> _showAttendantDialog({Map<String, dynamic>? existing}) async {
-    final isEdit = existing != null;
-    final nameController = TextEditingController(
-      text: (existing?['name'] ?? '').toString(),
+    final input = await showAttendantDialog(
+      context,
+      nurseryNames: _nurseryNames,
+      existing: existing,
+      defaultNurseryId: _nurseryFilterId,
     );
+    if (input == null || !mounted) return;
 
-    int? selectedNurseryId = (existing?['nursery_id'] as num?)?.toInt();
-    if (selectedNurseryId != null &&
-        !_nurseryNames.containsKey(selectedNurseryId)) {
-      selectedNurseryId = null;
-    }
-    selectedNurseryId ??=
-        _nurseryNames.isEmpty ? null : _nurseryNames.keys.first;
-
-    var selectedStatus = (existing?['status'] ?? 'Active').toString();
-    if (!_statusOptions.contains(selectedStatus)) {
-      selectedStatus = _statusOptions.first;
-    }
-
-    await showDialog<void>(
-      context: context,
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (context, setDialogState) => AlertDialog(
-          shape:
-              RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-          title: Text(isEdit ? 'Edit Attendant' : 'Add Attendant'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                TextField(
-                  controller: nameController,
-                  autofocus: true,
-                  textCapitalization: TextCapitalization.words,
-                  decoration: const InputDecoration(
-                    labelText: 'Attendant name',
-                    prefixIcon: Icon(Icons.badge_outlined),
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-                const SizedBox(height: 14),
-                DropdownButtonFormField<int>(
-                  initialValue: selectedNurseryId,
-                  isExpanded: true,
-                  decoration: const InputDecoration(
-                    labelText: 'Nursery',
-                    prefixIcon: Icon(Icons.park_outlined),
-                    border: OutlineInputBorder(),
-                  ),
-                  items: _nurseryNames.entries
-                      .map((entry) => DropdownMenuItem(
-                            value: entry.key,
-                            child: Text(entry.value),
-                          ))
-                      .toList(),
-                  onChanged: (value) =>
-                      setDialogState(() => selectedNurseryId = value),
-                ),
-                const SizedBox(height: 14),
-                DropdownButtonFormField<String>(
-                  initialValue: selectedStatus,
-                  decoration: const InputDecoration(
-                    labelText: 'Status',
-                    prefixIcon: Icon(Icons.toggle_on_outlined),
-                    border: OutlineInputBorder(),
-                  ),
-                  items: _statusOptions
-                      .map((status) => DropdownMenuItem(
-                            value: status,
-                            child: Text(status),
-                          ))
-                      .toList(),
-                  onChanged: (value) => setDialogState(
-                    () => selectedStatus = value ?? 'Active',
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  'Only Active attendants appear in the "Propagated By" '
-                  'dropdown. Set someone Inactive instead of removing them '
-                  'so their recorded work is kept.',
-                  style: TextStyle(fontSize: 12, color: Colors.grey.shade700),
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext),
-              child: const Text('Cancel'),
-            ),
-            ElevatedButton(
-              onPressed: () async {
-                final name = nameController.text.trim();
-                final nurseryId = selectedNurseryId;
-
-                if (name.isEmpty || nurseryId == null) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text('Enter a name and choose a nursery.'),
-                      backgroundColor: Colors.orange,
-                    ),
-                  );
-                  return;
-                }
-
-                Navigator.pop(dialogContext);
-                await _save(
-                  existing: existing,
-                  name: name,
-                  nurseryId: nurseryId,
-                  status: selectedStatus,
-                );
-              },
-              child: Text(isEdit ? 'Save' : 'Add'),
-            ),
-          ],
-        ),
-      ),
+    await _save(
+      existing: existing,
+      name: input.name,
+      nurseryId: input.nurseryId,
+      status: input.status,
     );
-
-    nameController.dispose();
   }
 
   Future<void> _save({
@@ -250,31 +145,7 @@ class _SettingNurseryAttendantPageState
 
   Future<void> _confirmDelete(Map<String, dynamic> row) async {
     final name = (row['name'] ?? '').toString();
-
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-        title: const Text('Remove Attendant?'),
-        content: Text(
-          'Remove "$name"? Propagation records already linked to them will '
-          'lose that link. Setting them Inactive keeps the history instead.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('Cancel'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, true),
-            style: TextButton.styleFrom(foregroundColor: Colors.red),
-            child: const Text('Remove'),
-          ),
-        ],
-      ),
-    );
-
-    if (confirmed != true) return;
+    if (!await confirmRemoveAttendant(context, name)) return;
 
     try {
       await NurseryAttendantService.deleteAttendant(
@@ -297,7 +168,13 @@ class _SettingNurseryAttendantPageState
   @override
   Widget build(BuildContext context) {
     final query = _searchQuery.toLowerCase();
+    final nurseryOptions = _nurseryNames.entries.toList()
+      ..sort((a, b) => a.value.toLowerCase().compareTo(b.value.toLowerCase()));
     final filtered = _attendants.where((row) {
+      if (_nurseryFilterId != null &&
+          (row['nursery_id'] as num?)?.toInt() != _nurseryFilterId) {
+        return false;
+      }
       final name = (row['name'] ?? '').toString().toLowerCase();
       final nursery =
           (_nurseryNames[(row['nursery_id'] as num?)?.toInt()] ?? '')
@@ -352,6 +229,42 @@ class _SettingNurseryAttendantPageState
                           TextStyle(fontSize: 12, color: Colors.grey.shade700),
                     ),
                     const SizedBox(height: 12),
+                    DropdownButtonFormField<int?>(
+                      initialValue: _nurseryFilterId,
+                      isExpanded: true,
+                      decoration: InputDecoration(
+                        labelText: 'Filter by nursery',
+                        prefixIcon: const Icon(Icons.park_outlined),
+                        filled: true,
+                        fillColor: Colors.grey.shade100,
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 10,
+                        ),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(10),
+                          borderSide: BorderSide.none,
+                        ),
+                      ),
+                      items: [
+                        const DropdownMenuItem<int?>(
+                          value: null,
+                          child: Text('All nurseries'),
+                        ),
+                        ...nurseryOptions.map(
+                          (entry) => DropdownMenuItem<int?>(
+                            value: entry.key,
+                            child: Text(
+                              entry.value,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ),
+                      ],
+                      onChanged: (value) =>
+                          setState(() => _nurseryFilterId = value),
+                    ),
+                    const SizedBox(height: 10),
                     TextField(
                       controller: _searchController,
                       onChanged: (value) =>
@@ -431,7 +344,7 @@ class _SettingNurseryAttendantPageState
               const Card(
                 child: Padding(
                   padding: EdgeInsets.all(16),
-                  child: Text('No attendants match your search.'),
+                  child: Text('No attendants match your filter or search.'),
                 ),
               )
             else

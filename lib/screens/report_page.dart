@@ -17,6 +17,7 @@ import '../service/api_service.dart';
 import '../widget/export_options_dialog.dart';
 import '../widget/side_panel.dart';
 import '../widget/web_helper.dart' as web_helper;
+import '../widget/connection_badge.dart';
 
 class ReportPage extends StatelessWidget {
   const ReportPage({super.key});
@@ -145,7 +146,11 @@ class _ReportsScreenState extends State<ReportsScreen> {
       final tableName =
           _resolveTableNameForSelection(_selectedProjectTypeName);
 
-      final query = Supabase.instance.client.from(tableName).select('*');
+      // The accomplishment report is built from the seed records themselves.
+      final isAccomplishment = tableName == 'nursery_attendant_accomplishment';
+      final query = Supabase.instance.client
+          .from(isAccomplishment ? 'seed_donation' : tableName)
+          .select('*');
       var filteredQuery = query;
       if (tableName == 'tree_growing' && _selectedProjectTypeId != null) {
         filteredQuery = filteredQuery.eq('project_type_id', _selectedProjectTypeId!);
@@ -165,11 +170,18 @@ class _ReportsScreenState extends State<ReportsScreen> {
         filteredQuery = filteredQuery
             .isFilter('nursery_id', null)
             .isFilter('nursery_attendant_id', null);
+      } else if (isAccomplishment) {
+        filteredQuery = filteredQuery.not('nursery_attendant_id', 'is', null);
       }
 
       final completer = Completer<List<dynamic>>();
 
-      filteredQuery.limit(500).then((result) {
+      // Newest first, so the row limit drops the oldest accomplishments.
+      final request = isAccomplishment
+          ? filteredQuery.order('donated_date', ascending: false).limit(500)
+          : filteredQuery.limit(500);
+
+      request.then((result) {
         if (!completer.isCompleted) {
           completer.complete(result);
         }
@@ -222,6 +234,9 @@ class _ReportsScreenState extends State<ReportsScreen> {
       );
 
       var finalData = filteredData;
+      if (isAccomplishment) {
+        finalData = await _buildAccomplishmentRows(filteredData);
+      }
       if (tableName == 'seedling_transaction') {
         finalData = _isSeedlingRequestSelected
             ? await _buildSeedlingRequestRows(filteredData)
@@ -526,7 +541,8 @@ class _ReportsScreenState extends State<ReportsScreen> {
     try {
       final dataRows = await Supabase.instance.client
           .from('seed_donation_data')
-          .select('seed_donation_id, seed_id, seed_count, is_mangrove')
+          .select(
+              'seed_donation_id, seed_id, seed_count, species_type, is_mangrove')
           .inFilter('seed_donation_id', donationIds);
 
       final parsedDataRows = (dataRows as List).cast<Map<String, dynamic>>();
@@ -601,11 +617,78 @@ class _ReportsScreenState extends State<ReportsScreen> {
           'seed_species_name':
               seedId != null ? (nameMap[seedId] ?? 'Unspecified') : 'Unspecified',
           'seed_count': dataRow['seed_count'],
+          'species_type': dataRow['species_type'],
+          'seed_id': dataRow['seed_id'],
         });
       }
     }
 
     return flattened;
+  }
+
+  /// One row per seed or seedling a nursery attendant recorded. Rows marked
+  /// SEEDLING in species_type fill the seedling columns; everything else,
+  /// including propagation entries, is a seed.
+  Future<List<Map<String, dynamic>>> _buildAccomplishmentRows(
+    List<Map<String, dynamic>> records,
+  ) async {
+    final expanded = await _attachSeedDonationSpeciesRows(records);
+
+    final nurseryRows = await Supabase.instance.client
+        .from('seedling_nursery')
+        .select('seq_id, name');
+    final nurseryNames = {
+      for (final row in (nurseryRows as List).cast<Map<String, dynamic>>())
+        _parseNullableInt(row['seq_id']): (row['name'] ?? '').toString(),
+    };
+
+    // Plantable per species comes from the stock rows written when a
+    // propagation record was marked Plantable.
+    const prefix = 'Converted from Seed for a Forest donation #';
+    final recordIds =
+        records.map((row) => _parseNullableInt(row['id'])).toList();
+    final plantable = <String, int>{};
+    for (var start = 0; start < recordIds.length; start += 100) {
+      final stockRows = await Supabase.instance.client
+          .from('seedling_transaction')
+          .select('seed_id, seedling_count, details')
+          .inFilter('details', [
+        for (final id in recordIds.skip(start).take(100)) '$prefix$id',
+      ]);
+      for (final row in stockRows) {
+        final id = (row['details'] as String).substring(prefix.length);
+        final key = '$id:${row['seed_id']}';
+        plantable[key] =
+            (plantable[key] ?? 0) + (_parseNullableInt(row['seedling_count']) ?? 0);
+      }
+    }
+
+    var number = 0;
+    return expanded.map((row) {
+      final isPropagation = row['status'] != 'ACCOMPLISHMENT';
+      final propagated = _parseNullableInt(row['seed_count']) ?? 0;
+      // Removed once used, so a species listed twice on one record isn't
+      // counted twice.
+      final ready = plantable.remove('${row['id']}:${row['seed_id']}') ?? 0;
+      final isSeedling = row['species_type'] == 'SEEDLING';
+      final count = row['seed_count'] ?? '';
+      final name = row['seed_species_name'] ?? '';
+      return <String, dynamic>{
+        // Sort key only; not a displayed column.
+        'no': ++number,
+        'nursery_name':
+            nurseryNames[_parseNullableInt(row['nursery_id'])] ?? '',
+        'attendant_name': row['donor_name'] ?? '',
+        'entry_type': isPropagation ? 'Seed for a Forest' : 'Accomplishment',
+        'seeds_collected': isSeedling ? '' : count,
+        'seedlings_collected': isSeedling ? count : '',
+        'date': row['donated_date'] ?? '',
+        'seed_name': isSeedling ? '' : name,
+        'seedling_name': isSeedling ? name : '',
+        'propagated': isPropagation ? propagated : '',
+        'plantable': isPropagation ? ready : '',
+      };
+    }).toList();
   }
 
   /// Builds the Seedling Request view: one row per seedling_transaction
@@ -850,13 +933,10 @@ class _ReportsScreenState extends State<ReportsScreen> {
     }).toList();
   }
 
-  /// Not a project_type row — an aggregate report over the
-  /// nursery_attendant_accomplishment view, appended to the same picker.
+  /// Not a project_type row — a report over the seed records that name a
+  /// nursery attendant, appended to the same picker.
   static const String _attendantAccomplishmentOption =
       'Nursery Attendant Accomplishment';
-
-  bool get _isAttendantAccomplishmentSelected =>
-      _selectedProjectTypeName == _attendantAccomplishmentOption;
 
   String get _currentTableName =>
       _resolveTableNameForSelection(_selectedProjectTypeName);
@@ -914,7 +994,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
       case 'crm_marine_protected':
         return 'date';
       case 'nursery_attendant_accomplishment':
-        return 'last_propagated_date';
+        return 'donated_date';
       default:
         return 'planting_date';
     }
@@ -1046,22 +1126,9 @@ class _ReportsScreenState extends State<ReportsScreen> {
                           ),
                         ],
                       ),
-                      Container(
-                        margin: const EdgeInsets.only(right: 80),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 6,
-                        ),
-                        decoration: BoxDecoration(
-                          color: Colors.blue.withValues(alpha: 0.1),
-                        ),
-                        child: const Row(
-                          children: [
-                            Icon(Icons.cloud_done, color: Colors.blue),
-                            SizedBox(width: 8),
-                            Text('Online'),
-                          ],
-                        ),
+                      const Padding(
+                        padding: EdgeInsets.only(right: 80),
+                        child: ConnectionBadge(),
                       ),
                     ],
                   ),
@@ -1130,17 +1197,6 @@ class _ReportsScreenState extends State<ReportsScreen> {
                                                   value,
                                               orElse: () => {},
                                             )['id']);
-
-                                            // The view already aggregates over
-                                            // all time, so a date range would
-                                            // only drop attendants without
-                                            // changing anyone's totals --
-                                            // misleading on an accomplishment
-                                            // report. Reset to All Time.
-                                            if (_isAttendantAccomplishmentSelected) {
-                                              _selectedPeriod = 'all';
-                                              _selectedDateRange = null;
-                                            }
                                           });
                                           _loadReport();
                                         },
@@ -1172,14 +1228,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
                                             child: Text('Date Range'),
                                           ),
                                         ],
-                                        // Disabled for the accomplishment
-                                        // report: its totals are all-time, so
-                                        // narrowing the period would hide
-                                        // attendants while leaving every
-                                        // number unchanged.
-                                        onChanged: _isAttendantAccomplishmentSelected
-                                            ? null
-                                            : (value) async {
+                                        onChanged: (value) async {
                                           if (value == null) return;
 
                                           if (value == 'date_range') {
@@ -1308,6 +1357,19 @@ class _ReportsScreenState extends State<ReportsScreen> {
                                       elevation: 2,
                                       child: Column(
                                         children: [
+                                          if (_currentTableName ==
+                                              'nursery_attendant_accomplishment')
+                                            Padding(
+                                              padding: const EdgeInsets.all(12),
+                                              child: Text(
+                                                _getReportTitle(),
+                                                textAlign: TextAlign.center,
+                                                style: const TextStyle(
+                                                  fontSize: 18,
+                                                  fontWeight: FontWeight.bold,
+                                                ),
+                                              ),
+                                            ),
                                           Expanded(
                                             child: Scrollbar(
                                               controller:
@@ -1486,7 +1548,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
       case 'crm_marine_protected':
         return 'id';
       case 'nursery_attendant_accomplishment':
-        return 'nursery_attendant_id';
+        return 'no';
       default:
         return 'seq_id';
     }
@@ -1534,13 +1596,16 @@ class _ReportsScreenState extends State<ReportsScreen> {
             : ['no', 'species', ..._seedlingNurseryColumns, 'available'];
       case 'nursery_attendant_accomplishment':
         return [
-          'nursery_attendant_id',
-          'attendant_name',
           'nursery_name',
-          'propagation_count',
-          'total_seeds',
-          'last_propagated_date',
-          'status',
+          'attendant_name',
+          'entry_type',
+          'seeds_collected',
+          'seedlings_collected',
+          'date',
+          'seed_name',
+          'seedling_name',
+          'propagated',
+          'plantable',
         ];
       case 'seed_donation':
         return [
@@ -1652,12 +1717,15 @@ class _ReportsScreenState extends State<ReportsScreen> {
       'name': 'Name',
       'ordinance': 'Ordinance',
       'created_at': 'Date',
-      'nursery_attendant_id': 'No.',
-      'attendant_name': 'Attendant',
-      'nursery_name': 'Nursery',
-      'propagation_count': 'Records',
-      'total_seeds': 'Seeds Propagated',
-      'last_propagated_date': 'Last Propagated',
+      'nursery_name': 'Name of Nursery',
+      'attendant_name': 'Name of Nursery Attendant',
+      'entry_type': 'Type',
+      'seeds_collected': 'No. of Seed Collected',
+      'seedlings_collected': 'No. of Seedling Collected',
+      'seed_name': 'Name of Seed',
+      'seedling_name': 'Name of Seedling',
+      'propagated': 'Total Propagated',
+      'plantable': 'Plantable',
     };
     return nameMap[columnName] ?? columnName.replaceAll('_', ' ').toUpperCase();
   }
@@ -1684,10 +1752,17 @@ class _ReportsScreenState extends State<ReportsScreen> {
       case 'attendant_name':
       case 'nursery_name':
         return 0.16;
-      case 'propagation_count':
-      case 'total_seeds':
-      case 'last_propagated_date':
-        return 0.13;
+      case 'entry_type':
+        return 0.14;
+      case 'seeds_collected':
+      case 'seedlings_collected':
+        return 0.11;
+      case 'seed_name':
+      case 'seedling_name':
+        return 0.16;
+      case 'propagated':
+      case 'plantable':
+        return 0.09;
       case 'status':
         return 0.12;
       case 'available':
@@ -1879,10 +1954,27 @@ class _ReportsScreenState extends State<ReportsScreen> {
       Sheet sheetObject = excel['Sheet1'];
       final columnsToShow = _getColumnsToDisplay();
 
+      // The accomplishment sheet starts with a title spanning the table.
+      final headerRow =
+          _currentTableName == 'nursery_attendant_accomplishment' ? 1 : 0;
+      if (headerRow == 1) {
+        final start = CellIndex.indexByColumnRow(columnIndex: 0, rowIndex: 0);
+        sheetObject.merge(
+          start,
+          CellIndex.indexByColumnRow(
+            columnIndex: columnsToShow.length - 1,
+            rowIndex: 0,
+          ),
+          customValue: TextCellValue(_getReportTitle()),
+        );
+        sheetObject.cell(start).cellStyle =
+            CellStyle(bold: true, horizontalAlign: HorizontalAlign.Center);
+      }
+
       for (int colIndex = 0; colIndex < columnsToShow.length; colIndex++) {
         var cell = sheetObject.cell(CellIndex.indexByColumnRow(
           columnIndex: colIndex,
-          rowIndex: 0,
+          rowIndex: headerRow,
         ));
         cell.value =
             TextCellValue(_getColumnDisplayName(columnsToShow[colIndex]));
@@ -1895,7 +1987,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
         for (int colIndex = 0; colIndex < columnsToShow.length; colIndex++) {
           var cell = sheetObject.cell(CellIndex.indexByColumnRow(
             columnIndex: colIndex,
-            rowIndex: rowIndex + 1,
+            rowIndex: rowIndex + 1 + headerRow,
           ));
           cell.value =
               TextCellValue(row[columnsToShow[colIndex]]?.toString() ?? '');

@@ -11,6 +11,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'activity_model.dart';
 import 'api_service.dart';
+import 'cache_file_lock.dart';
 import 'lookup_service.dart';
 import 'seedling_list_service.dart';
 
@@ -337,36 +338,38 @@ class OfflineSyncService {
   /// holds activities that have actually synced to the server — nothing
   /// still sitting in the offline queue is included.
   static Future<void> cacheActivities(
-      int projectTypeId, List<TreePlanting> activities) async {
-    try {
-      final file = await _activitiesCacheFile();
-      Map<String, dynamic> cache = {};
+      int projectTypeId, List<TreePlanting> activities) {
+    return withCacheFileLock(() async {
+      try {
+        final file = await _activitiesCacheFile();
+        Map<String, dynamic> cache = {};
 
-      if (await file.exists()) {
-        try {
-          final decoded = jsonDecode(await file.readAsString());
-          if (decoded is Map<String, dynamic>) cache = decoded;
-        } catch (_) {
-          // Corrupted cache — overwrite it below.
+        if (await file.exists()) {
+          try {
+            final decoded = jsonDecode(await file.readAsString());
+            if (decoded is Map<String, dynamic>) cache = decoded;
+          } catch (_) {
+            // Corrupted cache — overwrite it below.
+          }
         }
+
+        cache[projectTypeId.toString()] = activities
+            .map((activity) => {
+                  'seq_id': activity.seqId,
+                  'id': activity.id,
+                  'project_type_id': activity.projectTypeId,
+                  'activity_name': activity.activityName,
+                  'barangay': activity.barangay,
+                  'municipality': activity.municipality,
+                  'planting_date': activity.date.toIso8601String(),
+                })
+            .toList();
+
+        await file.writeAsString(jsonEncode(cache));
+      } catch (_) {
+        // Best effort — the picker just falls back to an empty list.
       }
-
-      cache[projectTypeId.toString()] = activities
-          .map((activity) => {
-                'seq_id': activity.seqId,
-                'id': activity.id,
-                'project_type_id': activity.projectTypeId,
-                'activity_name': activity.activityName,
-                'barangay': activity.barangay,
-                'municipality': activity.municipality,
-                'planting_date': activity.date.toIso8601String(),
-              })
-          .toList();
-
-      await file.writeAsString(jsonEncode(cache));
-    } catch (_) {
-      // Best effort — the picker just falls back to an empty list.
-    }
+    });
   }
 
   static Future<List<TreePlanting>> getCachedActivities(
@@ -404,25 +407,27 @@ class OfflineSyncService {
   }
 
   static Future<void> cacheRecentRows(
-      String key, List<Map<String, dynamic>> rows) async {
-    try {
-      final file = await _recentRowsCacheFile();
-      Map<String, dynamic> cache = {};
+      String key, List<Map<String, dynamic>> rows) {
+    return withCacheFileLock(() async {
+      try {
+        final file = await _recentRowsCacheFile();
+        Map<String, dynamic> cache = {};
 
-      if (await file.exists()) {
-        try {
-          final decoded = jsonDecode(await file.readAsString());
-          if (decoded is Map<String, dynamic>) cache = decoded;
-        } catch (_) {
-          // Corrupted cache — overwrite it below.
+        if (await file.exists()) {
+          try {
+            final decoded = jsonDecode(await file.readAsString());
+            if (decoded is Map<String, dynamic>) cache = decoded;
+          } catch (_) {
+            // Corrupted cache — overwrite it below.
+          }
         }
-      }
 
-      cache[key] = rows;
-      await file.writeAsString(jsonEncode(cache));
-    } catch (_) {
-      // Best effort — the fallback just stays empty.
-    }
+        cache[key] = rows;
+        await file.writeAsString(jsonEncode(cache));
+      } catch (_) {
+        // Best effort — the fallback just stays empty.
+      }
+    });
   }
 
   static Future<List<Map<String, dynamic>>> getCachedRecentRows(
@@ -451,25 +456,27 @@ class OfflineSyncService {
   // offline, instead of blocking the whole entry.
 
   static Future<void> cacheSeedRows(
-      int treeGrowingId, List<Map<String, dynamic>> rows) async {
-    try {
-      final file = await _seedRowsCacheFile();
-      Map<String, dynamic> cache = {};
+      int treeGrowingId, List<Map<String, dynamic>> rows) {
+    return withCacheFileLock(() async {
+      try {
+        final file = await _seedRowsCacheFile();
+        Map<String, dynamic> cache = {};
 
-      if (await file.exists()) {
-        try {
-          final decoded = jsonDecode(await file.readAsString());
-          if (decoded is Map<String, dynamic>) cache = decoded;
-        } catch (_) {
-          // Corrupted cache — overwrite it below.
+        if (await file.exists()) {
+          try {
+            final decoded = jsonDecode(await file.readAsString());
+            if (decoded is Map<String, dynamic>) cache = decoded;
+          } catch (_) {
+            // Corrupted cache — overwrite it below.
+          }
         }
-      }
 
-      cache[treeGrowingId.toString()] = rows;
-      await file.writeAsString(jsonEncode(cache));
-    } catch (_) {
-      // Best effort — the form just falls back to an empty list.
-    }
+        cache[treeGrowingId.toString()] = rows;
+        await file.writeAsString(jsonEncode(cache));
+      } catch (_) {
+        // Best effort — the form just falls back to an empty list.
+      }
+    });
   }
 
   static Future<List<Map<String, dynamic>>> getCachedSeedRows(
@@ -492,30 +499,38 @@ class OfflineSyncService {
 
   // ─── Warm cache — proactive offline readiness ──────────────────────────────
   //
-  // Pulls reference/lookup data and recent activities into local caches
-  // right after a successful online login, so the device has something to
-  // work with if it goes offline afterward. Callers should fire this in the
-  // background (`.ignore()`) — nothing here blocks, and every piece is
-  // best-effort: one failure never stops the rest from running.
+  // Reference/lookup data and recent activities to pull into local caches
+  // after login, so the device has something to work with if it goes offline
+  // afterward. Keyed by the label DataLoadingScreen shows. Every step must
+  // throw when its download fails, so the screen never reports data as
+  // loaded when it isn't.
 
-  static Future<void> warmCache() async {
-    await Future.wait([
-      _safely(() => LookupService.getMunicipalityOptions(refresh: true)),
-      _safely(() => LookupService.getFloraClassificationOptions()),
-      _safely(() => LookupService.getFaunaClassificationOptions()),
-      _safely(() => LookupService.getProjectTypeOptions(refresh: true)),
-      _safely(() => LookupService.getNurseryRows(refresh: true)),
-      _safely(() => SeedlingListService().getSeedlingNames()),
-      _safely(() => ApiService.getMangroveSpeciesNames()),
-      _safely(_warmTreeGrowingCache),
-      _safely(_warmFloraFaunaCache),
-      _safely(_warmSeedForForestCache),
-      _safely(_warmHabitatAssessmentCache),
-      _safely(_warmMarineProtectedAreaCache),
-      _safely(_warmDashboardMapCache),
-      _safely(_warmCoastalMapCache),
-    ]);
-  }
+  static Map<String, Future<void> Function()> get warmSteps => {
+        'Municipalities and barangays': () =>
+            LookupService.getMunicipalityOptions(
+                refresh: true, throwOnError: true),
+        'Flora classifications': () =>
+            LookupService.getFloraClassificationOptions(throwOnError: true),
+        'Fauna classifications': () =>
+            LookupService.getFaunaClassificationOptions(throwOnError: true),
+        'Project types': () => LookupService.getProjectTypeOptions(
+            refresh: true, throwOnError: true),
+        'Nurseries': () =>
+            LookupService.getNurseryRows(refresh: true, throwOnError: true),
+        'Seedling list': () =>
+            SeedlingListService().getSeedlingNames(throwOnError: true),
+        'Mangrove species': () =>
+            ApiService.getMangroveSpeciesNames(throwOnError: true),
+        'Tree growing activities': () =>
+            _warmPlantingCache(_treeGrowingActivityTypeId),
+        'Mangrove planting activities': () => _warmPlantingCache(6),
+        'Flora and fauna surveys': _warmFloraFaunaCache,
+        'Seed for a forest': _warmSeedForForestCache,
+        'Habitat assessments': _warmHabitatAssessmentCache,
+        'Marine protected areas': _warmMarineProtectedAreaCache,
+        'Dashboard map': _warmDashboardMapCache,
+        'Coastal map': _warmCoastalMapCache,
+      };
 
   /// Caches the most recent Habitat Assessment rows (same 200-row window /
   /// same species merge habitat_assessment_page.dart computes online), so
@@ -724,45 +739,24 @@ class OfflineSyncService {
         'coastal_markers_cache_date', DateTime.now().toIso8601String());
   }
 
-  static Future<void> _safely(Future<dynamic> Function() action) async {
-    try {
-      await action();
-    } catch (_) {
-      // Best effort — one failed table shouldn't stop the rest of warmCache.
-    }
-  }
-
-  /// Caches the most recent tree-growing and mangrove-planting activities
-  /// (same 200-row window Recent Activity already shows online) plus their
+  /// Caches the most recent activities of one planting project type (same
+  /// 200-row window Recent Activity already shows online) plus their
   /// per-seedling rows, so the survival-monitoring pickers have something to
   /// offer offline even for activities this device has never opened before.
-  static Future<void> _warmTreeGrowingCache() async {
-    // Run both project types concurrently rather than one after the other —
-    // sequential awaits left a window where connectivity could drop right
-    // between the two, caching tree growing (type 1, done first) but never
-    // reaching mangrove planting (type 6).
-    await Future.wait([_treeGrowingActivityTypeId, 6].map((projectTypeId) async {
-      try {
-        final activities = await ApiService.getTreePlantingsByProjectTypeId(
-          projectTypeId,
-          limit: 200,
-        );
-        await cacheActivities(projectTypeId, activities);
+  static Future<void> _warmPlantingCache(int projectTypeId) async {
+    final activities = await ApiService.getTreePlantingsByProjectTypeId(
+      projectTypeId,
+      limit: 200,
+    );
+    await cacheActivities(projectTypeId, activities);
 
-        final seqIds =
-            activities.map((a) => a.seqId).whereType<int>().toList();
-        if (seqIds.isEmpty) return;
+    final seqIds = activities.map((a) => a.seqId).whereType<int>().toList();
+    if (seqIds.isEmpty) return;
 
-        final grouped = await ApiService.getTreeGrowingDataByTreeGrowingIds(
-          seqIds,
-        );
-        for (final entry in grouped.entries) {
-          await cacheSeedRows(entry.key, entry.value);
-        }
-      } catch (_) {
-        // Best effort per project type — leave the previous cache in place.
-      }
-    }));
+    final grouped = await ApiService.getTreeGrowingDataByTreeGrowingIds(seqIds);
+    for (final entry in grouped.entries) {
+      await cacheSeedRows(entry.key, entry.value);
+    }
   }
 
   // ─── Sync dispatch ────────────────────────────────────────────────────────
@@ -771,7 +765,13 @@ class OfflineSyncService {
   ///
   /// Returns the number of records that were successfully uploaded.
   /// Failed records stay in the queue and will be retried on the next call.
-  static Future<int> syncAll() async {
+  static Future<int> syncAll() =>
+      _activeSync ??= _syncQueue().whenComplete(() => _activeSync = null);
+
+  /// Shared by overlapping [syncAll] calls, so no record is uploaded twice.
+  static Future<int>? _activeSync;
+
+  static Future<int> _syncQueue() async {
     final queue = await _loadQueue();
     if (queue.isEmpty) return 0;
 

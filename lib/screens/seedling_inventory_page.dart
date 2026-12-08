@@ -7,7 +7,9 @@ import '../data_entry/seed_for_forest_form.dart';
 import '../service/auth_session.dart';
 import '../service/lookup_service.dart';
 import '../service/offline_sync_service.dart';
+import '../service/seedling_inventory_service.dart';
 import '../widget/side_panel.dart';
+import '../widget/dispose_with_dialog.dart';
 
 class _PropagatedDonation {
   final int id;
@@ -85,6 +87,15 @@ class SeedlingInventoryPage extends StatefulWidget {
 
   @override
   State<SeedlingInventoryPage> createState() => _SeedlingInventoryPageState();
+}
+
+/// Downloads and caches this page's list ahead of time, so it is available
+/// offline even if the page was never opened. Throws if the download fails.
+Future<void> warmSeedlingInventoryCache() async {
+  await OfflineSyncService.cacheRecentRows(
+      'seedling_inventory',
+      _SeedlingInventoryPageState._serializeAvailableSeedlings(
+          await _SeedlingInventoryPageState._fetchAvailableSeedlings()));
 }
 
 class _SeedlingInventoryPageState extends State<SeedlingInventoryPage> {
@@ -386,7 +397,7 @@ class _SeedlingInventoryPageState extends State<SeedlingInventoryPage> {
                     color: Color.fromARGB(255, 31, 103, 78),
                   ),
                   iconSize: 35,
-                  tooltip: 'Add seed propagation',
+                  tooltip: 'Add seed record',
                 ),
               ),
               const SizedBox(height: 12),
@@ -585,10 +596,186 @@ class _SeedlingInventoryPageState extends State<SeedlingInventoryPage> {
               Icons.chevron_right_rounded,
               color: Color(0xFF777A90),
             ),
+            if (AuthSession.isAdmin && item.seedId != null)
+              PopupMenuButton<String>(
+                icon: const Icon(
+                  Icons.more_vert_rounded,
+                  color: Color(0xFF777A90),
+                ),
+                onSelected: (value) => value == 'edit'
+                    ? _editStock(item)
+                    : _deleteStock(item),
+                itemBuilder: (context) => const [
+                  PopupMenuItem(value: 'edit', child: Text('Edit')),
+                  PopupMenuItem(value: 'delete', child: Text('Delete')),
+                ],
+              ),
           ],
         ),
       ),
     );
+  }
+
+  /// The stock Edit and Delete act on: the filtered nursery when one is
+  /// selected, otherwise every nursery holding this species.
+  List<_NurseryQuantity> _editableStock(_AvailableSeedlingItem item) {
+    final filterId = _selectedNurseryFilter?.id;
+    if (filterId != null) {
+      return item.nurseryBreakdown
+          .where((entry) => entry.nurseryId == filterId)
+          .toList();
+    }
+
+    final unassigned = item.totalQuantity -
+        item.nurseryBreakdown
+            .fold<int>(0, (sum, entry) => sum + entry.quantity);
+    return [
+      ...item.nurseryBreakdown,
+      if (unassigned != 0)
+        _NurseryQuantity(
+          nurseryId: null,
+          nursery: 'No nursery',
+          quantity: unassigned,
+        ),
+    ];
+  }
+
+  Future<void> _editStock(_AvailableSeedlingItem item) async {
+    final stock = _editableStock(item);
+    final entered = {
+      for (final entry in stock) entry.nurseryId: '${entry.quantity}',
+    };
+    final formKey = GlobalKey<FormState>();
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text('Edit ${item.species}'),
+        content: SingleChildScrollView(
+          child: Form(
+            key: formKey,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (final entry in stock)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: TextFormField(
+                      initialValue: entered[entry.nurseryId],
+                      keyboardType: TextInputType.number,
+                      decoration: InputDecoration(
+                        labelText: entry.nursery,
+                        border: const OutlineInputBorder(),
+                      ),
+                      onChanged: (value) => entered[entry.nurseryId] = value,
+                      validator: (value) {
+                        final count = int.tryParse((value ?? '').trim());
+                        return count == null || count < 0
+                            ? 'Enter 0 or more'
+                            : null;
+                      },
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () {
+              if (formKey.currentState!.validate()) {
+                Navigator.pop(dialogContext, true);
+              }
+            },
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true) return;
+
+    await _saveStock(
+      item,
+      targets: {
+        for (final entry in entered.entries)
+          entry.key: int.parse(entry.value.trim()),
+      },
+      successMessage: '${item.species} updated.',
+    );
+  }
+
+  Future<void> _deleteStock(_AvailableSeedlingItem item) async {
+    final place = _selectedNurseryFilter?.name ?? 'all nurseries';
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text('Delete ${item.species}?'),
+        content: Text(
+          'This sets its stock at $place to zero. Past requests and reports '
+          'are kept.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            style: TextButton.styleFrom(foregroundColor: Colors.red),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true) return;
+
+    await _saveStock(
+      item,
+      targets: {for (final entry in _editableStock(item)) entry.nurseryId: 0},
+      isDelete: true,
+      successMessage: '${item.species} deleted from $place.',
+    );
+  }
+
+  Future<void> _saveStock(
+    _AvailableSeedlingItem item, {
+    required Map<int?, int> targets,
+    required String successMessage,
+    bool isDelete = false,
+  }) async {
+    try {
+      final userSeqId = await _resolveCurrentUserSeqId();
+      if (userSeqId == null) {
+        throw Exception('Logged-in user id is missing.');
+      }
+
+      await SeedlingInventoryService.setStock(
+        seedId: item.seedId!,
+        targets: targets,
+        userSeqId: userSeqId,
+        isDelete: isDelete,
+      );
+
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(successMessage)),
+      );
+      await _loadAvailableSeedlings(showLoader: false);
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Failed to save: $e'),
+          backgroundColor: Colors.redAccent,
+        ),
+      );
+    }
   }
 
   Widget _buildInlineField({required String label, required String value}) {
@@ -779,6 +966,133 @@ class _SeedlingInventoryPageState extends State<SeedlingInventoryPage> {
     return '$year-$month-$day';
   }
 
+  static Future<List<_AvailableSeedlingItem>> _fetchAvailableSeedlings() async {
+    final supabase = Supabase.instance.client;
+    final transactionRows = await supabase
+        .from('seedling_transaction')
+        .select(
+            'seed_id, transaction_type_id, nursery_id, seedling_count, details')
+        .limit(5000);
+
+    final parsedTransactions =
+        (transactionRows as List<dynamic>).cast<Map<String, dynamic>>();
+
+    final typeRows =
+        await supabase.from('seedling_transaction_type').select('id, transaction_type');
+    final Map<int, String> transactionTypeById = {};
+    for (final row in (typeRows as List<dynamic>).cast<Map<String, dynamic>>()) {
+      final id = (row['id'] as num?)?.toInt();
+      final typeName = (row['transaction_type'] ?? '').toString();
+      if (id != null) {
+        transactionTypeById[id] = typeName.trim().toLowerCase();
+      }
+    }
+
+    final seedIds = parsedTransactions
+        .map((row) => (row['seed_id'] as num?)?.toInt())
+        .whereType<int>()
+        .toSet()
+        .toList();
+    final nurseryIds = parsedTransactions
+        .map((row) => (row['nursery_id'] as num?)?.toInt())
+        .whereType<int>()
+        .toSet()
+        .toList();
+
+    final Map<int, String> seedNameById = {};
+    if (seedIds.isNotEmpty) {
+      final seedRows = await supabase
+          .from('seedling_list')
+          .select('seq_id, seedling_name')
+          .inFilter('seq_id', seedIds);
+
+      for (final row in (seedRows as List<dynamic>).cast<Map<String, dynamic>>()) {
+        final id = (row['seq_id'] as num?)?.toInt();
+        final name = (row['seedling_name'] ?? '').toString();
+        if (id != null) {
+          seedNameById[id] = name;
+        }
+      }
+    }
+
+    final Map<int, String> nurseryNameById = {};
+    if (nurseryIds.isNotEmpty) {
+      final nurseryRows = await supabase
+          .from('seedling_nursery')
+          .select('seq_id, name')
+          .inFilter('seq_id', nurseryIds);
+
+      for (final row
+          in (nurseryRows as List<dynamic>).cast<Map<String, dynamic>>()) {
+        final id = (row['seq_id'] as num?)?.toInt();
+        final nurseryName = (row['name'] ?? '').toString();
+        if (id != null) {
+          nurseryNameById[id] = nurseryName;
+        }
+      }
+    }
+
+    // netBySeed[seedId] = net quantity across all nurseries.
+    final Map<int, int> netBySeed = {};
+    // netBySeedAndNursery[seedId][nurseryId] = net quantity for that nursery.
+    final Map<int, Map<int, int>> netBySeedAndNursery = {};
+
+    for (final row in parsedTransactions) {
+      final seedId = (row['seed_id'] as num?)?.toInt();
+      final nurseryId = (row['nursery_id'] as num?)?.toInt();
+      final transactionTypeId = (row['transaction_type_id'] as num?)?.toInt();
+      final quantity = (row['seedling_count'] as num?)?.toInt() ?? 0;
+
+      if (seedId == null) continue;
+
+      final type = transactionTypeById[transactionTypeId] ?? '';
+      final signedQuantity = type == 'release' ? -quantity : quantity;
+
+      netBySeed[seedId] = (netBySeed[seedId] ?? 0) + signedQuantity;
+
+      if (nurseryId != null) {
+        final nurseryMap = netBySeedAndNursery.putIfAbsent(seedId, () => {});
+        nurseryMap[nurseryId] = (nurseryMap[nurseryId] ?? 0) + signedQuantity;
+      }
+    }
+
+    // A deleted species stays hidden until it has stock again.
+    final deletedSeedIds = {
+      for (final row in parsedTransactions)
+        if (row['details'] == SeedlingInventoryService.deletedDetails)
+          (row['seed_id'] as num?)?.toInt(),
+    };
+    bool isHidden(int seedId) =>
+        deletedSeedIds.contains(seedId) &&
+        netBySeed[seedId] == 0 &&
+        (netBySeedAndNursery[seedId]?.values.every((n) => n == 0) ?? true);
+
+    final loadedItems = netBySeed.entries
+        .where((entry) => !isHidden(entry.key))
+        .map((entry) {
+      final seedId = entry.key;
+      final nurseryMap = netBySeedAndNursery[seedId] ?? {};
+      final breakdown = nurseryMap.entries
+          .map((nurseryEntry) => _NurseryQuantity(
+                nurseryId: nurseryEntry.key,
+                nursery: nurseryNameById[nurseryEntry.key] ?? 'Unspecified',
+                quantity: nurseryEntry.value,
+              ))
+          .toList()
+        ..sort((a, b) => a.nursery.toLowerCase().compareTo(b.nursery.toLowerCase()));
+
+      return _AvailableSeedlingItem(
+        seedId: seedId,
+        species: seedNameById[seedId] ?? 'Unspecified',
+        totalQuantity: entry.value,
+        nurseryBreakdown: breakdown,
+      );
+    }).toList()
+      ..sort((a, b) => a.species.toLowerCase().compareTo(b.species.toLowerCase()));
+
+    return loadedItems;
+  }
+
   Future<void> _loadAvailableSeedlings({bool showLoader = true}) async {
     if (showLoader && mounted) {
       setState(() {
@@ -788,114 +1102,7 @@ class _SeedlingInventoryPageState extends State<SeedlingInventoryPage> {
     }
 
     try {
-      final supabase = Supabase.instance.client;
-      final transactionRows = await supabase
-          .from('seedling_transaction')
-          .select('seed_id, transaction_type_id, nursery_id, seedling_count')
-          .limit(5000);
-
-      final parsedTransactions =
-          (transactionRows as List<dynamic>).cast<Map<String, dynamic>>();
-
-      final typeRows =
-          await supabase.from('seedling_transaction_type').select('id, transaction_type');
-      final Map<int, String> transactionTypeById = {};
-      for (final row in (typeRows as List<dynamic>).cast<Map<String, dynamic>>()) {
-        final id = (row['id'] as num?)?.toInt();
-        final typeName = (row['transaction_type'] ?? '').toString();
-        if (id != null) {
-          transactionTypeById[id] = typeName.trim().toLowerCase();
-        }
-      }
-
-      final seedIds = parsedTransactions
-          .map((row) => (row['seed_id'] as num?)?.toInt())
-          .whereType<int>()
-          .toSet()
-          .toList();
-      final nurseryIds = parsedTransactions
-          .map((row) => (row['nursery_id'] as num?)?.toInt())
-          .whereType<int>()
-          .toSet()
-          .toList();
-
-      final Map<int, String> seedNameById = {};
-      if (seedIds.isNotEmpty) {
-        final seedRows = await supabase
-            .from('seedling_list')
-            .select('seq_id, seedling_name')
-            .inFilter('seq_id', seedIds);
-
-        for (final row in (seedRows as List<dynamic>).cast<Map<String, dynamic>>()) {
-          final id = (row['seq_id'] as num?)?.toInt();
-          final name = (row['seedling_name'] ?? '').toString();
-          if (id != null) {
-            seedNameById[id] = name;
-          }
-        }
-      }
-
-      final Map<int, String> nurseryNameById = {};
-      if (nurseryIds.isNotEmpty) {
-        final nurseryRows = await supabase
-            .from('seedling_nursery')
-            .select('seq_id, name')
-            .inFilter('seq_id', nurseryIds);
-
-        for (final row
-            in (nurseryRows as List<dynamic>).cast<Map<String, dynamic>>()) {
-          final id = (row['seq_id'] as num?)?.toInt();
-          final nurseryName = (row['name'] ?? '').toString();
-          if (id != null) {
-            nurseryNameById[id] = nurseryName;
-          }
-        }
-      }
-
-      // netBySeed[seedId] = net quantity across all nurseries.
-      final Map<int, int> netBySeed = {};
-      // netBySeedAndNursery[seedId][nurseryId] = net quantity for that nursery.
-      final Map<int, Map<int, int>> netBySeedAndNursery = {};
-
-      for (final row in parsedTransactions) {
-        final seedId = (row['seed_id'] as num?)?.toInt();
-        final nurseryId = (row['nursery_id'] as num?)?.toInt();
-        final transactionTypeId = (row['transaction_type_id'] as num?)?.toInt();
-        final quantity = (row['seedling_count'] as num?)?.toInt() ?? 0;
-
-        if (seedId == null) continue;
-
-        final type = transactionTypeById[transactionTypeId] ?? '';
-        final signedQuantity = type == 'release' ? -quantity : quantity;
-
-        netBySeed[seedId] = (netBySeed[seedId] ?? 0) + signedQuantity;
-
-        if (nurseryId != null) {
-          final nurseryMap = netBySeedAndNursery.putIfAbsent(seedId, () => {});
-          nurseryMap[nurseryId] = (nurseryMap[nurseryId] ?? 0) + signedQuantity;
-        }
-      }
-
-      final loadedItems = netBySeed.entries.map((entry) {
-        final seedId = entry.key;
-        final nurseryMap = netBySeedAndNursery[seedId] ?? {};
-        final breakdown = nurseryMap.entries
-            .map((nurseryEntry) => _NurseryQuantity(
-                  nurseryId: nurseryEntry.key,
-                  nursery: nurseryNameById[nurseryEntry.key] ?? 'Unspecified',
-                  quantity: nurseryEntry.value,
-                ))
-            .toList()
-          ..sort((a, b) => a.nursery.toLowerCase().compareTo(b.nursery.toLowerCase()));
-
-        return _AvailableSeedlingItem(
-          seedId: seedId,
-          species: seedNameById[seedId] ?? 'Unspecified',
-          totalQuantity: entry.value,
-          nurseryBreakdown: breakdown,
-        );
-      }).toList()
-        ..sort((a, b) => a.species.toLowerCase().compareTo(b.species.toLowerCase()));
+      final loadedItems = await _fetchAvailableSeedlings();
 
       // Keep the offline fallback cache current with what's on screen now,
       // so going offline mid-session still falls back to today's data.
@@ -948,7 +1155,7 @@ class _SeedlingInventoryPageState extends State<SeedlingInventoryPage> {
   /// Flattens [_AvailableSeedlingItem] (including its nested nursery
   /// breakdown) into plain JSON-safe maps for OfflineSyncService's generic
   /// cache, and the matching reverse conversion for reading it back.
-  List<Map<String, dynamic>> _serializeAvailableSeedlings(
+  static List<Map<String, dynamic>> _serializeAvailableSeedlings(
       List<_AvailableSeedlingItem> items) {
     return items
         .map((item) => {
@@ -1033,7 +1240,8 @@ class _SeedlingInventoryPageState extends State<SeedlingInventoryPage> {
           // Propagation is done by nursery staff, so "Propagated By" picks
           // from that nursery's roster rather than accepting a typed name.
           useNurseryAttendant: true,
-          formTitle: isCoastal ? 'Mangrove Data Entry' : 'Forest Data Entry',
+          showPurposeField: true,
+          formTitle: isCoastal ? 'Mangrove Data Entry' : 'Data Entry',
           formSubtitle: 'Record propagation and seed list details',
           useMangroveSpeciesList: isCoastal,
           onSave: (entry) {
@@ -1041,7 +1249,11 @@ class _SeedlingInventoryPageState extends State<SeedlingInventoryPage> {
             if (!mounted) return;
             _loadPropagatedCount();
             ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(content: Text('Seed propagation record added.')),
+              SnackBar(
+                content: Text(entry.status == 'ACCOMPLISHMENT'
+                    ? 'Accomplishment record added.'
+                    : 'Seed propagation record added.'),
+              ),
             );
           },
           onCancel: () {
@@ -1326,12 +1538,18 @@ class _SeedlingInventoryPageState extends State<SeedlingInventoryPage> {
 
     await showDialog<void>(
       context: context,
-      builder: (dialogContext) {
+      builder: disposeWithDialog(() {
+        for (final row in allRows) {
+          for (final detail in row.seedDetails) {
+            detail.plantableController.dispose();
+          }
+        }
+      }, (dialogContext) {
         return StatefulBuilder(
           builder: (context, setDialogState) {
             return Dialog(
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-          insetPadding: const EdgeInsets.all(16),
+          insetPadding: const EdgeInsets.all(8),
           child: Container(
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(20),
@@ -1408,7 +1626,7 @@ class _SeedlingInventoryPageState extends State<SeedlingInventoryPage> {
                         )
                       : ListView.separated(
                           shrinkWrap: true,
-                          padding: const EdgeInsets.all(20),
+                          padding: const EdgeInsets.all(10),
                           itemCount: rows.length,
                           separatorBuilder: (_, __) => const SizedBox(height: 10),
                           itemBuilder: (context, index) {
@@ -1431,7 +1649,7 @@ class _SeedlingInventoryPageState extends State<SeedlingInventoryPage> {
 
                             return Container(
                               padding: const EdgeInsets.symmetric(
-                                  horizontal: 14, vertical: 12),
+                                  horizontal: 10, vertical: 12),
                               decoration: BoxDecoration(
                                 color: Colors.grey.shade50,
                                 borderRadius: BorderRadius.circular(12),
@@ -1550,7 +1768,7 @@ class _SeedlingInventoryPageState extends State<SeedlingInventoryPage> {
                                                   if (needsNursery) ...[
                                                     const SizedBox(width: 8),
                                                     SizedBox(
-                                                      width: 80,
+                                                      width: 92,
                                                       child: TextField(
                                                         controller: row
                                                             .seedDetails[i]
@@ -1604,8 +1822,13 @@ class _SeedlingInventoryPageState extends State<SeedlingInventoryPage> {
                                   Row(
                                     children: [
                                       Expanded(
+                                        flex: 6,
                                         child: DropdownButtonFormField<String>(
                                           initialValue: row.status,
+                                          isExpanded: true,
+                                          iconSize: 18,
+                                          style: const TextStyle(
+                                            fontSize: 12, color: Color(0xFF25273B)),
                                           isDense: true,
                                           items: const [
                                             DropdownMenuItem(
@@ -1628,7 +1851,7 @@ class _SeedlingInventoryPageState extends State<SeedlingInventoryPage> {
                                             isDense: true,
                                             contentPadding:
                                                 const EdgeInsets.symmetric(
-                                                    horizontal: 10,
+                                                    horizontal: 8,
                                                     vertical: 8),
                                             filled: true,
                                             fillColor: Colors.white,
@@ -1644,6 +1867,7 @@ class _SeedlingInventoryPageState extends State<SeedlingInventoryPage> {
                                       if (needsNursery) ...[
                                         const SizedBox(width: 8),
                                         Expanded(
+                                          flex: 5,
                                           child: hasFixedNursery
                                               ? Container(
                                                   height: 40,
@@ -1674,6 +1898,10 @@ class _SeedlingInventoryPageState extends State<SeedlingInventoryPage> {
                                               : DropdownButtonFormField<
                                                   LookupOption>(
                                                   initialValue: row.nursery,
+                                                  isExpanded: true,
+                                                  iconSize: 18,
+                                                  style: const TextStyle(
+                                                    fontSize: 12, color: Color(0xFF25273B)),
                                                   isDense: true,
                                                   items: nurseryOptions
                                                       .map((option) =>
@@ -1694,7 +1922,7 @@ class _SeedlingInventoryPageState extends State<SeedlingInventoryPage> {
                                                     contentPadding:
                                                         const EdgeInsets
                                                             .symmetric(
-                                                            horizontal: 10,
+                                                            horizontal: 8,
                                                             vertical: 8),
                                                     filled: true,
                                                     fillColor: Colors.white,
@@ -1836,13 +2064,7 @@ class _SeedlingInventoryPageState extends State<SeedlingInventoryPage> {
         );
           },
         );
-      },
+      }),
     );
-
-    for (final row in allRows) {
-      for (final detail in row.seedDetails) {
-        detail.plantableController.dispose();
-      }
-    }
   }
 }

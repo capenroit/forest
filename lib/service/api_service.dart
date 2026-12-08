@@ -1659,7 +1659,7 @@ class ApiService {
 
   /// Returns mangrove species names for the Mangrove Planting Activity
   /// Seedling Details dropdown.
-  static Future<List<String>> getMangroveSpeciesNames() async {
+  static Future<List<String>> getMangroveSpeciesNames({bool throwOnError = false}) async {
     await _loadMangroveSpeciesDiskCache();
 
     try {
@@ -1684,6 +1684,7 @@ class ApiService {
       await _persistMangroveSpeciesCache();
       return names;
     } catch (e) {
+      if (throwOnError) rethrow;
       // Offline, slow connection (timed out above), or otherwise failed —
       // fall back to whatever was fetched earlier (this session, or a
       // previous one via disk cache).

@@ -1,9 +1,12 @@
 import 'package:flutter/material.dart';
 
 import '../service/api_service.dart';
+import '../service/auth_session.dart';
 import '../service/nursery_attendant_service.dart';
 import '../service/offline_sync_service.dart';
+import '../widget/attendant_dialogs.dart';
 import '../widget/side_panel.dart';
+import 'attendant_records_page.dart';
 
 /// Per-attendant propagation totals, read from the
 /// nursery_attendant_accomplishment view.
@@ -26,6 +29,7 @@ class _NurseryAttendantAccomplishmentPageState
 
   List<Map<String, dynamic>> _rows = [];
   Map<int, String> _nurseryNames = {};
+  Map<int, ({int propagated, int plantable})> _totals = {};
 
   /// null = every nursery the user can see.
   int? _nurseryFilter;
@@ -59,8 +63,13 @@ class _NurseryAttendantAccomplishmentPageState
         nurseryIds: visible.keys.toList(),
       );
 
+      final totals = await NurseryAttendantService.getPropagationTotals([
+        for (final row in rows) _toInt(row['nursery_attendant_id']),
+      ]);
+
       if (!mounted) return;
       setState(() {
+        _totals = totals;
         _nurseryNames = visible;
         _rows = rows;
         if (_nurseryFilter != null && !visible.containsKey(_nurseryFilter)) {
@@ -77,7 +86,83 @@ class _NurseryAttendantAccomplishmentPageState
     }
   }
 
+  Future<void> _editAttendant(Map<String, dynamic> row) async {
+    final input = await showAttendantDialog(
+      context,
+      nurseryNames: _nurseryNames,
+      existing: {
+        'name': row['attendant_name'],
+        'nursery_id': row['nursery_id'],
+        'status': row['status'],
+      },
+    );
+    if (input == null || !mounted) return;
+
+    await _applyChange(
+      () => NurseryAttendantService.updateAttendant(
+        seqId: _toInt(row['nursery_attendant_id']),
+        name: input.name,
+        nurseryId: input.nurseryId,
+        status: input.status,
+      ),
+      '${input.name} saved.',
+    );
+  }
+
+  Future<void> _removeAttendant(Map<String, dynamic> row) async {
+    final name = (row['attendant_name'] ?? '').toString();
+    if (!await confirmRemoveAttendant(context, name) || !mounted) return;
+
+    await _applyChange(
+      () => NurseryAttendantService.deleteAttendant(
+          _toInt(row['nursery_attendant_id'])),
+      '$name removed.',
+    );
+  }
+
+  Future<void> _openRecords(Map<String, dynamic> row) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => AttendantRecordsPage(
+          attendantId: _toInt(row['nursery_attendant_id']),
+          attendantName: (row['attendant_name'] ?? '').toString(),
+        ),
+      ),
+    );
+    if (mounted) await _load();
+  }
+
+  /// Runs an edit or removal, then reloads the report and reports the result.
+  Future<void> _applyChange(
+    Future<void> Function() change,
+    String successMessage,
+  ) async {
+    try {
+      await change();
+      if (!mounted) return;
+      await _load();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(successMessage)),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(OfflineSyncService.friendlyErrorMessage(e)),
+          backgroundColor: Colors.red,
+        ),
+      );
+    }
+  }
+
   int _toInt(dynamic value) => (value as num?)?.toInt() ?? 0;
+
+  int _propagated(Map<String, dynamic> row) =>
+      _totals[_toInt(row['nursery_attendant_id'])]?.propagated ?? 0;
+
+  int _plantable(Map<String, dynamic> row) =>
+      _totals[_toInt(row['nursery_attendant_id'])]?.plantable ?? 0;
 
   String _formatDate(dynamic value) {
     if (value == null) return 'None yet';
@@ -96,10 +181,13 @@ class _NurseryAttendantAccomplishmentPageState
             .where((row) => _toInt(row['nursery_id']) == _nurseryFilter)
             .toList();
 
-    final totalSeeds = filtered.fold<int>(
-      0,
-      (sum, row) => sum + _toInt(row['total_seeds']),
-    );
+    // Most propagated first.
+    final ranked = [...filtered]
+      ..sort((a, b) => _propagated(b).compareTo(_propagated(a)));
+    final propagated =
+        filtered.fold<int>(0, (sum, row) => sum + _propagated(row));
+    final plantable =
+        filtered.fold<int>(0, (sum, row) => sum + _plantable(row));
     final totalRecords = filtered.fold<int>(
       0,
       (sum, row) => sum + _toInt(row['propagation_count']),
@@ -131,28 +219,31 @@ class _NurseryAttendantAccomplishmentPageState
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Row(
-                      children: [
-                        Expanded(
-                          child: _buildTotal(
-                            label: 'Seeds propagated',
-                            value: '$totalSeeds',
-                          ),
+                    const SizedBox(
+                      width: double.infinity,
+                      child: Text(
+                        'Nursery Attendant Accomplishment Report',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.w700,
                         ),
-                        Expanded(
-                          child: _buildTotal(
-                            label: 'Records',
-                            value: '$totalRecords',
-                          ),
-                        ),
-                        Expanded(
-                          child: _buildTotal(
-                            label: 'Attendants',
-                            value: '${filtered.length}',
-                          ),
-                        ),
-                      ],
+                      ),
                     ),
+                    const SizedBox(height: 4),
+                    SizedBox(
+                      width: double.infinity,
+                      child: Text(
+                        '${filtered.length} attendants • $totalRecords records',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: Colors.grey.shade700,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    _buildFigures(propagated, plantable),
                     const SizedBox(height: 14),
                     DropdownButtonFormField<int?>(
                       initialValue: _nurseryFilter,
@@ -223,12 +314,26 @@ class _NurseryAttendantAccomplishmentPageState
                 ),
               )
             else
-              ...filtered.asMap().entries.map(
-                    (entry) => _buildRow(entry.key + 1, entry.value, totalSeeds),
+              ...ranked.asMap().entries.map(
+                    (entry) =>
+                        _buildRow(entry.key + 1, entry.value, propagated),
                   ),
           ],
         ),
       ),
+    );
+  }
+
+  Widget _buildFigures(int propagated, int plantable) {
+    return Row(
+      children: [
+        Expanded(
+          child: _buildTotal(label: 'Total Propagated', value: '$propagated'),
+        ),
+        Expanded(
+          child: _buildTotal(label: 'Plantable', value: '$plantable'),
+        ),
+      ],
     );
   }
 
@@ -253,15 +358,16 @@ class _NurseryAttendantAccomplishmentPageState
     );
   }
 
-  Widget _buildRow(int rank, Map<String, dynamic> row, int totalSeeds) {
-    final seeds = _toInt(row['total_seeds']);
+  Widget _buildRow(int rank, Map<String, dynamic> row, int allPropagated) {
+    final propagated = _propagated(row);
+    final plantable = _plantable(row);
     final records = _toInt(row['propagation_count']);
     final status = (row['status'] ?? '').toString();
     final isActive = status == 'Active';
 
     // Share of the filtered total, so the bar stays meaningful when the
     // nursery filter changes. Guarded against a zero total.
-    final share = totalSeeds == 0 ? 0.0 : seeds / totalSeeds;
+    final share = allPropagated == 0 ? 0.0 : propagated / allPropagated;
 
     return Card(
       child: Padding(
@@ -303,28 +409,22 @@ class _NurseryAttendantAccomplishmentPageState
                     ],
                   ),
                 ),
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    Text(
-                      '$seeds',
-                      style: const TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.w700,
-                        color: Color.fromARGB(255, 31, 103, 78),
-                      ),
-                    ),
-                    Text(
-                      'seeds',
-                      style: TextStyle(
-                        fontSize: 11,
-                        color: Colors.grey.shade700,
-                      ),
-                    ),
-                  ],
-                ),
+                // Same restriction as Settings → Nursery Attendants.
+                if (AuthSession.isAdmin)
+                  PopupMenuButton<String>(
+                    tooltip: 'Edit or remove',
+                    onSelected: (value) => value == 'edit'
+                        ? _editAttendant(row)
+                        : _removeAttendant(row),
+                    itemBuilder: (context) => const [
+                      PopupMenuItem(value: 'edit', child: Text('Edit')),
+                      PopupMenuItem(value: 'remove', child: Text('Remove')),
+                    ],
+                  ),
               ],
             ),
+            const SizedBox(height: 10),
+            _buildFigures(propagated, plantable),
             const SizedBox(height: 10),
             ClipRRect(
               borderRadius: BorderRadius.circular(4),
@@ -347,6 +447,15 @@ class _NurseryAttendantAccomplishmentPageState
                 if (!isActive) _buildChip(status, warning: true),
               ],
             ),
+            if (AuthSession.isAdmin)
+              Align(
+                alignment: Alignment.centerRight,
+                child: TextButton.icon(
+                  onPressed: () => _openRecords(row),
+                  icon: const Icon(Icons.edit_note),
+                  label: const Text('Edit Propagated / Plantable'),
+                ),
+              ),
           ],
         ),
       ),

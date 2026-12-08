@@ -6,6 +6,8 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../data_entry/seedling_request_form.dart';
 import '../service/auth_session.dart';
 import '../service/offline_sync_service.dart';
+import '../service/seedling_request_photo_service.dart';
+import '../widget/activity_photos_dialog.dart';
 import '../widget/add_seedling_request_detail_dialog.dart';
 import '../widget/side_panel.dart';
 
@@ -67,11 +69,38 @@ class SeedlingRequestPage extends StatefulWidget {
   State<SeedlingRequestPage> createState() => _SeedlingRequestPageState();
 }
 
+/// Downloads and caches this page's list ahead of time, so it is available
+/// offline even if the page was never opened. Throws if the download fails.
+Future<void> warmSeedlingRequestCache() async {
+  await OfflineSyncService.cacheRecentRows(
+      'seedling_request',
+      _SeedlingRequestPageState._serializeRequestGroups(
+          await _SeedlingRequestPageState._fetchRequestGroups()));
+}
+
 class _SeedlingRequestPageState extends State<SeedlingRequestPage> {
   final List<_SeedlingRequestGroup> _groups = [];
 
   bool _isLoading = true;
   String? _errorMessage;
+
+  /// Nursery the list is narrowed to; null shows all of them.
+  int? _nurseryFilterId;
+
+  /// Nurseries that appear in the loaded requests, by id, sorted by name.
+  Map<int, String> get _nurseryOptions {
+    final entries = <int, String>{
+      for (final group in _groups)
+        for (final item in group.items)
+          if (item.nurseryId != null) item.nurseryId!: item.nursery,
+    }.entries.toList()
+      ..sort((a, b) => a.value.toLowerCase().compareTo(b.value.toLowerCase()));
+    return Map.fromEntries(entries);
+  }
+
+  /// The filter, ignored once its nursery has no requests left.
+  int? get _activeNurseryFilterId =>
+      _nurseryOptions.containsKey(_nurseryFilterId) ? _nurseryFilterId : null;
 
   @override
   void initState() {
@@ -128,6 +157,10 @@ class _SeedlingRequestPageState extends State<SeedlingRequestPage> {
                 ],
               ),
             ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+              child: _buildNurseryFilter(),
+            ),
             Expanded(child: _buildBody()),
           ],
         ),
@@ -155,6 +188,42 @@ class _SeedlingRequestPageState extends State<SeedlingRequestPage> {
           tooltip: 'Add seedling request',
         ),
       ),
+    );
+  }
+
+  Widget _buildNurseryFilter() {
+    final selected = _activeNurseryFilterId;
+
+    return DropdownButtonFormField<int?>(
+      // Rebuilt when the selection changes underneath it, e.g. on reload.
+      key: ValueKey(selected),
+      initialValue: selected,
+      isExpanded: true,
+      decoration: InputDecoration(
+        labelText: 'Filter by nursery',
+        prefixIcon: const Icon(Icons.park_outlined),
+        filled: true,
+        fillColor: Colors.white,
+        contentPadding:
+            const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(10),
+          borderSide: BorderSide.none,
+        ),
+      ),
+      items: [
+        const DropdownMenuItem<int?>(
+          value: null,
+          child: Text('All nurseries'),
+        ),
+        ..._nurseryOptions.entries.map(
+          (entry) => DropdownMenuItem<int?>(
+            value: entry.key,
+            child: Text(entry.value, overflow: TextOverflow.ellipsis),
+          ),
+        ),
+      ],
+      onChanged: (value) => setState(() => _nurseryFilterId = value),
     );
   }
 
@@ -195,13 +264,21 @@ class _SeedlingRequestPageState extends State<SeedlingRequestPage> {
       );
     }
 
+    final nurseryId = _activeNurseryFilterId;
+    final visibleGroups = nurseryId == null
+        ? _groups
+        : _groups
+            .where((group) =>
+                group.items.any((item) => item.nurseryId == nurseryId))
+            .toList();
+
     return ListView.separated(
       physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.fromLTRB(20, 6, 20, 88),
-      itemCount: _groups.length,
+      itemCount: visibleGroups.length,
       separatorBuilder: (_, __) => const SizedBox(height: 12),
       itemBuilder: (context, index) {
-        return _buildRequestCard(_groups[index]);
+        return _buildRequestCard(visibleGroups[index]);
       },
     );
   }
@@ -263,6 +340,10 @@ class _SeedlingRequestPageState extends State<SeedlingRequestPage> {
               ),
               onSelected: (value) => _onActivityMenuSelected(group, value),
               itemBuilder: (context) => [
+                const PopupMenuItem<String>(
+                  value: 'photos',
+                  child: Text('Photos'),
+                ),
                 const PopupMenuItem<String>(
                   value: 'edit',
                   child: Text('Edit'),
@@ -461,6 +542,12 @@ class _SeedlingRequestPageState extends State<SeedlingRequestPage> {
                     },
                   ),
                 ),
+                if (group.items.first.requestId != null)
+                  TextButton.icon(
+                    onPressed: () => _viewPhotos(group),
+                    icon: const Icon(Icons.photo_library_outlined),
+                    label: const Text('View Photos'),
+                  ),
                 Padding(
                   padding: const EdgeInsets.all(20),
                   child: SizedBox(
@@ -485,10 +572,37 @@ class _SeedlingRequestPageState extends State<SeedlingRequestPage> {
     );
   }
 
+  Future<void> _viewPhotos(_SeedlingRequestGroup group) async {
+    final requestId = group.items.first.requestId;
+    if (requestId == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('No photos available for this request.')),
+      );
+      return;
+    }
+
+    await showActivityPhotosDialog(
+      context: context,
+      title:
+          'Photos — ${group.releaseTo.trim().isEmpty ? 'Seedling Request' : group.releaseTo.trim()}',
+      loadPhotos: () async {
+        final photos = await SeedlingRequestPhotoService.load(requestId);
+        return photos
+            .map((photo) => ActivityPhoto(url: photo.url, name: photo.name))
+            .toList();
+      },
+    );
+  }
+
   Future<void> _onActivityMenuSelected(
     _SeedlingRequestGroup group,
     String action,
   ) async {
+    if (action == 'photos') {
+      await _viewPhotos(group);
+      return;
+    }
+
     if (action == 'edit') {
       await _openDataEntryDialog(group: group);
       return;
@@ -540,6 +654,17 @@ class _SeedlingRequestPageState extends State<SeedlingRequestPage> {
           .delete()
           .inFilter('id', ids);
 
+      // A later request can be given this transaction_id again (max + 1), so
+      // its photo links must not be left behind.
+      final requestId = group.items.first.requestId;
+      if (requestId != null) {
+        try {
+          await SeedlingRequestPhotoService.removeForRequest(requestId);
+        } catch (_) {
+          // The request itself is already removed.
+        }
+      }
+
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -559,6 +684,123 @@ class _SeedlingRequestPageState extends State<SeedlingRequestPage> {
     }
   }
 
+  static Future<List<_SeedlingRequestGroup>> _fetchRequestGroups() async {
+    final supabase = Supabase.instance.client;
+
+    final releaseTypeRow = await supabase
+        .from('seedling_transaction_type')
+        .select('id')
+        .ilike('transaction_type', 'release')
+        .maybeSingle();
+
+    final releaseTypeId = (releaseTypeRow?['id'] as num?)?.toInt();
+
+    var query = supabase
+        .from('seedling_transaction')
+        .select(
+            'id, transaction_id, seed_id, nursery_id, seedling_count, release_by, release_to, created_at, transaction_type_id, user_id');
+
+    if (releaseTypeId != null) {
+      query = query.eq('transaction_type_id', releaseTypeId);
+    }
+
+    final transactionRows =
+        await query.order('created_at', ascending: false).limit(200);
+
+    final parsedTransactions =
+        (transactionRows as List<dynamic>).cast<Map<String, dynamic>>();
+
+    final seedIds = parsedTransactions
+        .map((row) => (row['seed_id'] as num?)?.toInt())
+        .whereType<int>()
+        .toSet()
+        .toList();
+    final nurseryIds = parsedTransactions
+        .map((row) => (row['nursery_id'] as num?)?.toInt())
+        .whereType<int>()
+        .toSet()
+        .toList();
+
+    final Map<int, String> seedNameById = {};
+    final Map<int, String> nurseryNameById = {};
+
+    if (seedIds.isNotEmpty) {
+      final seedRows = await supabase
+          .from('seedling_list')
+          .select('seq_id, seedling_name')
+          .inFilter('seq_id', seedIds);
+
+      for (final row
+          in (seedRows as List<dynamic>).cast<Map<String, dynamic>>()) {
+        final id = (row['seq_id'] as num?)?.toInt();
+        final name = (row['seedling_name'] ?? '').toString();
+        if (id != null) {
+          seedNameById[id] = name;
+        }
+      }
+    }
+
+    if (nurseryIds.isNotEmpty) {
+      final nurseryRows = await supabase
+          .from('seedling_nursery')
+          .select('seq_id, name')
+          .inFilter('seq_id', nurseryIds);
+
+      for (final row
+          in (nurseryRows as List<dynamic>).cast<Map<String, dynamic>>()) {
+        final id = (row['seq_id'] as num?)?.toInt();
+        final nurseryName = (row['name'] ?? '').toString();
+        if (id != null) {
+          nurseryNameById[id] = nurseryName;
+        }
+      }
+    }
+
+    final loadedItems = parsedTransactions.map((row) {
+      final seedId = (row['seed_id'] as num?)?.toInt();
+      final nurseryId = (row['nursery_id'] as num?)?.toInt();
+      final createdAtRaw = (row['created_at'] ?? '').toString();
+      final createdAt = DateTime.tryParse(createdAtRaw) ?? DateTime.now();
+
+      return _SeedlingRequestItem(
+        transactionId: (row['id'] ?? '').toString(),
+        requestId: (row['transaction_id'] as num?)?.toInt(),
+        seedId: seedId,
+        species: seedNameById[seedId] ?? 'Unspecified',
+        quantity: (row['seedling_count'] as num?)?.toInt() ?? 0,
+        createdAt: createdAt,
+        nurseryId: nurseryId,
+        nursery: nurseryNameById[nurseryId] ?? 'Unspecified',
+        releaseBy: (row['release_by'] ?? '').toString(),
+        releaseTo: (row['release_to'] ?? '').toString(),
+        userId: (row['user_id'] as num?)?.toInt(),
+      );
+    }).toList();
+
+    final Map<String, List<_SeedlingRequestItem>> grouped = {};
+    for (final item in loadedItems) {
+      final key = item.requestId != null
+          ? 'txn:${item.requestId}'
+          : '${item.createdAt.toIso8601String()}|${item.releaseTo}|${item.releaseBy}|${item.nurseryId}';
+      grouped.putIfAbsent(key, () => []).add(item);
+    }
+
+    final loadedGroups = grouped.entries.map((entry) {
+      final items = entry.value;
+      final first = items.first;
+      return _SeedlingRequestGroup(
+        groupKey: entry.key,
+        createdAt: first.createdAt,
+        releaseTo: first.releaseTo ?? '',
+        releaseBy: first.releaseBy,
+        items: items,
+      );
+    }).toList()
+      ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+
+    return loadedGroups;
+  }
+
   Future<void> _loadRequests({bool showLoader = true}) async {
     if (showLoader && mounted) {
       setState(() {
@@ -568,118 +810,7 @@ class _SeedlingRequestPageState extends State<SeedlingRequestPage> {
     }
 
     try {
-      final supabase = Supabase.instance.client;
-
-      final releaseTypeRow = await supabase
-          .from('seedling_transaction_type')
-          .select('id')
-          .ilike('transaction_type', 'release')
-          .maybeSingle();
-
-      final releaseTypeId = (releaseTypeRow?['id'] as num?)?.toInt();
-
-      var query = supabase
-          .from('seedling_transaction')
-          .select(
-              'id, transaction_id, seed_id, nursery_id, seedling_count, release_by, release_to, created_at, transaction_type_id, user_id');
-
-      if (releaseTypeId != null) {
-        query = query.eq('transaction_type_id', releaseTypeId);
-      }
-
-      final transactionRows =
-          await query.order('created_at', ascending: false).limit(200);
-
-      final parsedTransactions =
-          (transactionRows as List<dynamic>).cast<Map<String, dynamic>>();
-
-      final seedIds = parsedTransactions
-          .map((row) => (row['seed_id'] as num?)?.toInt())
-          .whereType<int>()
-          .toSet()
-          .toList();
-      final nurseryIds = parsedTransactions
-          .map((row) => (row['nursery_id'] as num?)?.toInt())
-          .whereType<int>()
-          .toSet()
-          .toList();
-
-      final Map<int, String> seedNameById = {};
-      final Map<int, String> nurseryNameById = {};
-
-      if (seedIds.isNotEmpty) {
-        final seedRows = await supabase
-            .from('seedling_list')
-            .select('seq_id, seedling_name')
-            .inFilter('seq_id', seedIds);
-
-        for (final row
-            in (seedRows as List<dynamic>).cast<Map<String, dynamic>>()) {
-          final id = (row['seq_id'] as num?)?.toInt();
-          final name = (row['seedling_name'] ?? '').toString();
-          if (id != null) {
-            seedNameById[id] = name;
-          }
-        }
-      }
-
-      if (nurseryIds.isNotEmpty) {
-        final nurseryRows = await supabase
-            .from('seedling_nursery')
-            .select('seq_id, name')
-            .inFilter('seq_id', nurseryIds);
-
-        for (final row
-            in (nurseryRows as List<dynamic>).cast<Map<String, dynamic>>()) {
-          final id = (row['seq_id'] as num?)?.toInt();
-          final nurseryName = (row['name'] ?? '').toString();
-          if (id != null) {
-            nurseryNameById[id] = nurseryName;
-          }
-        }
-      }
-
-      final loadedItems = parsedTransactions.map((row) {
-        final seedId = (row['seed_id'] as num?)?.toInt();
-        final nurseryId = (row['nursery_id'] as num?)?.toInt();
-        final createdAtRaw = (row['created_at'] ?? '').toString();
-        final createdAt = DateTime.tryParse(createdAtRaw) ?? DateTime.now();
-
-        return _SeedlingRequestItem(
-          transactionId: (row['id'] ?? '').toString(),
-          requestId: (row['transaction_id'] as num?)?.toInt(),
-          seedId: seedId,
-          species: seedNameById[seedId] ?? 'Unspecified',
-          quantity: (row['seedling_count'] as num?)?.toInt() ?? 0,
-          createdAt: createdAt,
-          nurseryId: nurseryId,
-          nursery: nurseryNameById[nurseryId] ?? 'Unspecified',
-          releaseBy: (row['release_by'] ?? '').toString(),
-          releaseTo: (row['release_to'] ?? '').toString(),
-          userId: (row['user_id'] as num?)?.toInt(),
-        );
-      }).toList();
-
-      final Map<String, List<_SeedlingRequestItem>> grouped = {};
-      for (final item in loadedItems) {
-        final key = item.requestId != null
-            ? 'txn:${item.requestId}'
-            : '${item.createdAt.toIso8601String()}|${item.releaseTo}|${item.releaseBy}|${item.nurseryId}';
-        grouped.putIfAbsent(key, () => []).add(item);
-      }
-
-      final loadedGroups = grouped.entries.map((entry) {
-        final items = entry.value;
-        final first = items.first;
-        return _SeedlingRequestGroup(
-          groupKey: entry.key,
-          createdAt: first.createdAt,
-          releaseTo: first.releaseTo ?? '',
-          releaseBy: first.releaseBy,
-          items: items,
-        );
-      }).toList()
-        ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+      final loadedGroups = await _fetchRequestGroups();
 
       // Keep the offline fallback cache current with what's on screen now,
       // so going offline mid-session still falls back to today's data.
@@ -733,7 +864,7 @@ class _SeedlingRequestPageState extends State<SeedlingRequestPage> {
   /// Flattens [_SeedlingRequestGroup] (including its nested item list) into
   /// plain JSON-safe maps for OfflineSyncService's generic cache, and the
   /// matching reverse conversion for reading it back.
-  List<Map<String, dynamic>> _serializeRequestGroups(
+  static List<Map<String, dynamic>> _serializeRequestGroups(
       List<_SeedlingRequestGroup> groups) {
     return groups
         .map((group) => {
@@ -808,7 +939,9 @@ class _SeedlingRequestPageState extends State<SeedlingRequestPage> {
         context: context,
         builder: (dialogContext) => SeedlingRequestForm(
           initialRequestId: firstItem?.requestId,
-          initialNurseryId: firstItem?.nurseryId,
+          initialNurseryId: group == null
+              ? _activeNurseryFilterId
+              : firstItem?.nurseryId,
           initialDetails: group?.items
               .where((item) => item.seedId != null)
               .map((item) => SeedlingRequestDetail(

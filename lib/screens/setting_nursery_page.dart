@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../service/api_service.dart';
 import '../service/auth_session.dart';
 import '../service/offline_sync_service.dart';
+import '../widget/dispose_with_dialog.dart';
 
 class SettingNurseryPage extends StatefulWidget {
   const SettingNurseryPage({super.key});
@@ -69,7 +70,10 @@ class _SettingNurseryPageState extends State<SettingNurseryPage> {
 
     await showDialog<void>(
       context: context,
-      builder: (dialogContext) {
+      builder: disposeWithDialog(() {
+        nameController.dispose();
+        descriptionController.dispose();
+      }, (dialogContext) {
         return StatefulBuilder(
           builder: (context, setDialogState) {
             return Dialog(
@@ -281,11 +285,8 @@ class _SettingNurseryPageState extends State<SettingNurseryPage> {
             );
           },
         );
-      },
+      }),
     );
-
-    nameController.dispose();
-    descriptionController.dispose();
   }
 
   Future<void> _addNursery({
@@ -377,7 +378,10 @@ class _SettingNurseryPageState extends State<SettingNurseryPage> {
 
     await showDialog<void>(
       context: context,
-      builder: (dialogContext) {
+      builder: disposeWithDialog(() {
+        nameController.dispose();
+        descriptionController.dispose();
+      }, (dialogContext) {
         return StatefulBuilder(
           builder: (context, setDialogState) {
             return AlertDialog(
@@ -464,11 +468,8 @@ class _SettingNurseryPageState extends State<SettingNurseryPage> {
             );
           },
         );
-      },
+      }),
     );
-
-    nameController.dispose();
-    descriptionController.dispose();
   }
 
   Future<void> _confirmDeleteNursery(Map<String, dynamic> row) async {

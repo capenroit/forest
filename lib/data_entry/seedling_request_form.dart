@@ -3,7 +3,9 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../service/auth_session.dart';
 import '../service/lookup_service.dart';
+import '../service/seedling_request_photo_service.dart';
 import '../widget/add_seedling_request_detail_dialog.dart';
+import '../widget/seedling_request_photo_section.dart';
 
 class SeedlingRequestForm extends StatefulWidget {
   final VoidCallback? onSave;
@@ -44,6 +46,11 @@ class _SeedlingRequestFormState extends State<SeedlingRequestForm> {
   LookupOption? _selectedNursery;
   final List<SeedlingRequestDetail> _details = [];
 
+  // Photos: already saved, newly picked, and saved ones to delete on Save.
+  final List<SeedlingRequestPhoto> _existingPhotos = [];
+  final List<PickedRequestPhoto> _pickedPhotos = [];
+  final List<int> _removedPhotoIds = [];
+
   // State flags
   bool _isLoading = true;
   bool _isSaving = false;
@@ -80,6 +87,7 @@ class _SeedlingRequestFormState extends State<SeedlingRequestForm> {
         _loadTransactionTypes(),
         _loadNurseries(),
         _loadAvailability(),
+        _loadPhotos(),
       ]);
       if (mounted) {
         _applyInitialSelections();
@@ -227,6 +235,45 @@ class _SeedlingRequestFormState extends State<SeedlingRequestForm> {
     } catch (e) {
       // Error handled silently; availability checks will just show 0.
     }
+  }
+
+  Future<void> _loadPhotos() async {
+    final requestId = widget.initialRequestId;
+    if (requestId == null) return;
+
+    try {
+      final photos = await SeedlingRequestPhotoService.load(requestId);
+      if (!mounted) return;
+      setState(() => _existingPhotos.addAll(photos));
+    } catch (e) {
+      // Error handled silently; saved photos are left untouched.
+    }
+  }
+
+  /// Applies photo removals and uploads. Returns false if any step failed.
+  Future<bool> _savePhotos(int requestId) async {
+    var allSaved = true;
+
+    try {
+      await SeedlingRequestPhotoService.remove(_removedPhotoIds);
+    } catch (_) {
+      allSaved = false;
+    }
+
+    for (var i = 0; i < _pickedPhotos.length; i++) {
+      try {
+        await SeedlingRequestPhotoService.add(
+          requestId: requestId,
+          localPath: _pickedPhotos[i].path,
+          index: i,
+          deleteLocalFile: _pickedPhotos[i].fromCamera,
+        );
+      } catch (_) {
+        allSaved = false;
+      }
+    }
+
+    return allSaved;
   }
 
   int _availableQuantity(int? seedId, int? nurseryId) {
@@ -380,11 +427,17 @@ class _SeedlingRequestFormState extends State<SeedlingRequestForm> {
 
       await supabase.from('seedling_transaction').insert(rows);
 
+      // The request is saved at this point, so a photo failure only warns:
+      // keeping the form open would let Save create a duplicate request.
+      final photosSaved = await _savePhotos(requestId);
+
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Seedling request saved successfully.'),
-          backgroundColor: Colors.green,
+        SnackBar(
+          content: Text(photosSaved
+              ? 'Seedling request saved successfully.'
+              : 'Request saved, but some photo changes failed. Edit the request to try again.'),
+          backgroundColor: photosSaved ? Colors.green : Colors.orange,
         ),
       );
 
@@ -793,6 +846,30 @@ class _SeedlingRequestFormState extends State<SeedlingRequestForm> {
                           ),
                         ),
                       ),
+                    ),
+                    const SizedBox(height: 16),
+
+                    // Photos
+                    Text(
+                      'Photos (optional)',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: Colors.grey.shade700,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    SeedlingRequestPhotoSection(
+                      existingPhotos: _existingPhotos,
+                      pickedPhotos: _pickedPhotos,
+                      onPicked: (photo) =>
+                          setState(() => _pickedPhotos.add(photo)),
+                      onRemovePicked: (photo) =>
+                          setState(() => _pickedPhotos.remove(photo)),
+                      onRemoveExisting: (photo) => setState(() {
+                        _existingPhotos.remove(photo);
+                        _removedPhotoIds.add(photo.id);
+                      }),
                     ),
                     const SizedBox(height: 16),
 
