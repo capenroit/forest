@@ -20,6 +20,14 @@ class _ManageMembersPageState extends State<ManageMembersPage> {
     3: 'SWM',
   };
 
+  // Mirrors the access_level lookup table, as in side_panel.dart.
+  static const Map<int, String> _roleNames = {
+    1: 'Admin',
+    2: 'Data Manager',
+    3: 'Data Collector',
+    4: 'Recipient',
+  };
+
   List<Map<String, dynamic>> _members = [];
   bool _isLoading = true;
   String? _errorMessage;
@@ -34,6 +42,10 @@ class _ManageMembersPageState extends State<ManageMembersPage> {
   /// division manager: they only ever see and act on members of their own
   /// division.
   bool get _isDivisionScoped => AuthSession.currentUser?.accessLevel == 2;
+
+  /// Only access_level 1 may change roles; protect_user_privileges.sql
+  /// rejects the update from anyone else.
+  bool get _canChangeRole => AuthSession.currentUser?.accessLevel == 1;
 
   /// The division a scoped manager is limited to, or null when the current
   /// user manages every division.
@@ -164,6 +176,85 @@ class _ManageMembersPageState extends State<ManageMembersPage> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text('Unable to update status: $e'),
+          backgroundColor: Colors.red,
+        ),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _updatingIds.remove(id));
+      }
+    }
+  }
+
+  Future<void> _setRole(Map<String, dynamic> member, int newLevel) async {
+    final id = member['id']?.toString();
+    if (id == null || id.isEmpty || !_canChangeRole) return;
+    if ((member['access_level'] as num?)?.toInt() == newLevel) return;
+
+    final name = (member['name'] ?? '').toString().trim();
+    final label = name.isEmpty ? 'this member' : name;
+    final roleName = _roleNames[newLevel]!;
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Change role'),
+        content: Text(
+          newLevel == 1
+              // Admin accounts are hidden from this list (see _loadMembers).
+              ? 'Make $label an Admin? They will have full access to every '
+                  'division. Admins are not listed here, so you cannot undo '
+                  'this from the app.'
+              : 'Make $label a $roleName?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Confirm'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    setState(() => _updatingIds.add(id));
+
+    try {
+      // As in _setStatus: an update blocked by RLS matches 0 rows silently.
+      final response = await Supabase.instance.client
+          .from('users')
+          .update({'access_level': newLevel})
+          .eq('id', id)
+          .select('id');
+
+      if (response.isEmpty) {
+        throw Exception(
+          'No row was updated. You may not have permission to change this member.',
+        );
+      }
+
+      if (!mounted) return;
+      setState(() {
+        member['access_level'] = newLevel;
+        if (newLevel == 1) _members.remove(member);
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('$label is now $roleName.'),
+          backgroundColor: Colors.green,
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Unable to change role: ${OfflineSyncService.friendlyErrorMessage(e)}',
+          ),
           backgroundColor: Colors.red,
         ),
       );
@@ -414,7 +505,7 @@ class _ManageMembersPageState extends State<ManageMembersPage> {
                   runSpacing: 4,
                   children: [
                     _buildChip('Division: $divisionLabel'),
-                    _buildChip('Access: ${accessLevel ?? 'N/A'}'),
+                    _buildChip('Role: ${_roleNames[accessLevel] ?? 'N/A'}'),
                   ],
                 ),
               ],
@@ -461,6 +552,30 @@ class _ManageMembersPageState extends State<ManageMembersPage> {
                             ),
                           ),
               ),
+              if (_canChangeRole && !isSelf && !isUpdating)
+                PopupMenuButton<int>(
+                  tooltip: 'Change role',
+                  onSelected: (level) => _setRole(member, level),
+                  itemBuilder: (context) => [
+                    for (final role in _roleNames.entries)
+                      CheckedPopupMenuItem<int>(
+                        value: role.key,
+                        checked: role.key == accessLevel,
+                        child: Text(role.value),
+                      ),
+                  ],
+                  child: const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                    child: Text(
+                      'Change role',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: Color.fromARGB(255, 31, 103, 78),
+                      ),
+                    ),
+                  ),
+                ),
             ],
           ),
         ],

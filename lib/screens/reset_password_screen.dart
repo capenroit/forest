@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../service/auth_session.dart';
+import '../service/offline_credential_store.dart';
 import 'login_screen.dart';
 
 /// Where the user lands after opening the recovery link from their email.
@@ -114,6 +116,14 @@ class _ResetPasswordScreenState extends State<ResetPasswordScreen> {
       final status = row['status']?.toString() ?? '';
       final divisionTypeId = (row['division_type_id'] as num?)?.toInt();
 
+      // A refusal has to reach offline login too.
+      await AuthSession.updateCachedAccess(
+        userId,
+        status: status,
+        divisionTypeId: divisionTypeId,
+      );
+      if (!mounted) return;
+
       if (divisionTypeId == _swmDivisionTypeId) {
         await _blockAndSignOut(
           'This account is not permitted to use this app. '
@@ -190,6 +200,9 @@ class _ResetPasswordScreenState extends State<ResetPasswordScreen> {
       await Supabase.instance.client.auth.updateUser(
         UserAttributes(password: _passwordController.text),
       );
+
+      // The old password must stop working for offline login too.
+      await OfflineCredentialStore.clear();
 
       // Force a fresh sign-in rather than riding the recovery session, so
       // the login screen re-caches the new password for offline use.

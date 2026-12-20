@@ -10,10 +10,14 @@ import 'home_screen.dart';
 import 'service/api_service.dart';
 import 'service/auth_session.dart';
 import 'service/map_tile_cache_service.dart';
+import 'service/offline_credential_store.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await ApiService.initialize();
+
+  // Replaces the plain-text password older versions left on the device.
+  await OfflineCredentialStore.migrateLegacy();
 
   // Must happen before the first map tile is requested — it fixes the
   // configuration of flutter_map's cache singleton.
@@ -80,9 +84,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
     try {
       final session = Supabase.instance.client.auth.currentSession;
 
-      if (session != null) {
-        // Session exists, load user profile
-        await _loadUserProfile(session.user.id);
+      if (session != null && await _restoreSession(session.user.id)) {
         return screenAfterSignIn();
       }
     } catch (e) {
@@ -92,31 +94,53 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
     return const LoginScreen();
   }
 
-  Future<void> _loadUserProfile(String userId) async {
+  /// Whether a saved session may be resumed. Applies the same rule as login,
+  /// so an account deactivated since the last sign-in is turned away.
+  Future<bool> _restoreSession(String userId) async {
+    final auth = Supabase.instance.client.auth;
+    final Map<String, dynamic>? profileData;
     try {
-      final profileData = await Supabase.instance.client
+      profileData = await Supabase.instance.client
           .from('users')
           .select('seq_id, email, name, access_level, status, division_type_id')
           .eq('id', userId)
-          .maybeSingle();
+          .maybeSingle()
+          .timeout(const Duration(seconds: 10));
+    } catch (_) {
+      // Offline or the request otherwise failed: only the cached profile of
+      // this same account can let the session through. The session is kept,
+      // so it can be checked again once there is a connection.
+      final cached = await AuthSession.loadCachedUser();
+      if (cached != null && cached.id == userId && cached.canUseApp) {
+        return true;
+      }
+      AuthSession.currentUser = null;
+      return false;
+    }
 
-      if (profileData != null) {
-        final profile = AppUser.fromJson(profileData, id: userId);
+    if (profileData != null) {
+      final profile = AppUser.fromJson(profileData, id: userId);
+      if (profile.canUseApp) {
         AuthSession.currentUser = profile;
         await AuthSession.cacheUser(profile);
-        return;
+        return true;
       }
-    } catch (_) {
-      // Offline or the request otherwise failed — fall through to the
-      // last cached profile below instead of leaving currentUser null.
     }
 
-    final cached = await AuthSession.loadCachedUser();
-    if (cached != null && cached.id != userId) {
-      // Cached profile belongs to a different account than the restored
-      // session — don't show the wrong person's name.
-      AuthSession.currentUser = null;
+    // The server answered and this account may not use the app. A missing
+    // profile counts as that too.
+    await AuthSession.updateCachedAccess(
+      userId,
+      status: profileData?['status']?.toString() ?? '',
+      divisionTypeId: (profileData?['division_type_id'] as num?)?.toInt(),
+    );
+    AuthSession.currentUser = null;
+    try {
+      await auth.signOut().timeout(const Duration(seconds: 10));
+    } catch (_) {
+      // The login screen is shown either way.
     }
+    return false;
   }
 
   @override

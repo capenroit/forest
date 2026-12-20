@@ -1,0 +1,13 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  // Must match the project name in the Cloudflare dashboard.
+  "name": "iforest",
+  "compatibility_date": "2026-12-19",
+  "assets": {
+    "directory": "./build/web",
+    // Unknown paths get index.html so the Flutter app can route them.
+    "not_found_handling": "single-page-application"
+  },
+  // Required by `npx wrangler preview`.
+  "previews": {}
+}

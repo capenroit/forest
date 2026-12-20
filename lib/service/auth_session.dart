@@ -21,6 +21,9 @@ class AppUser {
     this.divisionTypeId,
   });
 
+  /// Whether this account may use the app. See [AuthSession.isAllowed].
+  bool get canUseApp => AuthSession.isAllowed(status, divisionTypeId);
+
   factory AppUser.fromJson(Map<String, dynamic> json, {required String id}) {
     return AppUser(
       id: id,
@@ -64,6 +67,11 @@ class AuthSession {
   // a user who last signed in from there is still recognized here.
   static const String _cachedUserKey = 'cached_login_user';
 
+  /// The one rule for who may use the app, applied at online login, offline
+  /// login and when a saved session is restored.
+  static bool isAllowed(String status, int? divisionTypeId) =>
+      status == 'Active' && divisionTypeId != 3;
+
   /// Persists [user] to disk so their name/role are still available after
   /// an app restart with no connectivity (see [loadCachedUser]).
   static Future<void> cacheUser(AppUser user) async {
@@ -95,6 +103,30 @@ class AuthSession {
       return user;
     } catch (_) {
       return null;
+    }
+  }
+
+  /// Records what the server now says about [userId], if that is the cached
+  /// account, so offline login can't go on trusting an out-of-date profile.
+  /// Does nothing for any other account, and leaves [currentUser] alone.
+  static Future<void> updateCachedAccess(
+    String userId, {
+    required String status,
+    required int? divisionTypeId,
+  }) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final cachedUserJson = prefs.getString(_cachedUserKey);
+      if (cachedUserJson == null || cachedUserJson.isEmpty) return;
+
+      final cached = jsonDecode(cachedUserJson) as Map<String, dynamic>;
+      if (cached['id'] != userId) return;
+
+      cached['status'] = status;
+      cached['division_type_id'] = divisionTypeId;
+      await prefs.setString(_cachedUserKey, jsonEncode(cached));
+    } catch (_) {
+      // Best effort.
     }
   }
 

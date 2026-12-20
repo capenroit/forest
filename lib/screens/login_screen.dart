@@ -3,11 +3,11 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../home_screen.dart';
 import '../service/auth_session.dart';
+import '../service/offline_credential_store.dart';
 import '../service/offline_sync_service.dart';
 import 'data_loading_screen.dart';
 import 'signup_screen.dart';
@@ -21,9 +21,6 @@ class LoginScreen extends StatefulWidget {
 }
 
 class _LoginScreenState extends State<LoginScreen> {
-  static const _cachedEmailKey = 'cached_login_email';
-  static const _cachedPasswordKey = 'cached_login_password';
-
   final _emailController = TextEditingController();
   final _passwordController = TextEditingController();
   bool _isLoading = false;
@@ -69,30 +66,22 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   Future<void> _saveCredentials(String email, String password) async {
-    final prefs = await SharedPreferences.getInstance();
     if (_rememberMe) {
-      await prefs.setString(_cachedEmailKey, email);
-      await prefs.setString(_cachedPasswordKey, password);
+      await OfflineCredentialStore.save(email, password);
       return;
     }
 
-    await prefs.remove(_cachedEmailKey);
-    await prefs.remove(_cachedPasswordKey);
+    await OfflineCredentialStore.clear();
     await AuthSession.clearCachedUser();
   }
 
   Future<bool> _tryOfflineLogin(String email, String password) async {
-    final prefs = await SharedPreferences.getInstance();
-    final cachedEmail = prefs.getString(_cachedEmailKey);
-    final cachedPassword = prefs.getString(_cachedPasswordKey);
-
-    if (cachedEmail != email || cachedPassword != password) {
+    if (!await OfflineCredentialStore.verify(email, password)) {
       return false;
     }
 
-    await AuthSession.loadCachedUser();
-    return AuthSession.currentUser?.status == 'Active' &&
-        AuthSession.currentUser?.divisionTypeId != 3;
+    final cached = await AuthSession.loadCachedUser();
+    return cached?.canUseApp ?? false;
   }
 
   Future<AppUser> _loadUserProfile(String userId, String email) async {
@@ -316,6 +305,15 @@ class _LoginScreenState extends State<LoginScreen> {
 
       final userId = response.user?.id ?? response.session!.user.id;
       final profile = await _loadUserProfile(userId, email);
+
+      // A refusal has to reach offline login too.
+      if (!profile.canUseApp) {
+        await AuthSession.updateCachedAccess(
+          userId,
+          status: profile.status,
+          divisionTypeId: profile.divisionTypeId,
+        );
+      }
 
       if (profile.status != 'Active') {
         await Supabase.instance.client.auth.signOut();
