@@ -1,5 +1,7 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'login_screen.dart';
 
 import '../widget/app_config.dart';
@@ -32,6 +34,28 @@ class _SignupScreenState extends State<SignupScreen> {
   String? _selectedDivision;
 
   bool _agreeToTerms = false;
+
+  late final TapGestureRecognizer _termsTap = TapGestureRecognizer()
+    ..onTap = () => _openLink(AppConfig.termsUrl);
+  late final TapGestureRecognizer _privacyTap = TapGestureRecognizer()
+    ..onTap = () => _openLink(AppConfig.privacyUrl);
+
+  Future<void> _openLink(String url) async {
+    final messenger = ScaffoldMessenger.of(context);
+    var opened = false;
+    try {
+      opened = await launchUrl(
+        Uri.parse(url),
+        mode: LaunchMode.externalApplication,
+      );
+    } catch (_) {}
+    if (!opened) {
+      messenger.showSnackBar(
+        SnackBar(content: Text('Could not open $url')),
+      );
+    }
+  }
+
   bool _obscurePassword = true;
   bool _obscureConfirmPassword = true;
   bool _isLoading = false;
@@ -47,7 +71,6 @@ class _SignupScreenState extends State<SignupScreen> {
   }
 
   /// Load activity types from backend
-  
 
   @override
   void dispose() {
@@ -55,6 +78,8 @@ class _SignupScreenState extends State<SignupScreen> {
     _emailController.dispose();
     _passwordController.dispose();
     _confirmPasswordController.dispose();
+    _termsTap.dispose();
+    _privacyTap.dispose();
     super.dispose();
   }
 
@@ -183,10 +208,11 @@ class _SignupScreenState extends State<SignupScreen> {
       );
     } on AuthException catch (error) {
       if (!mounted) return;
-      
+
       String errorMessage = error.message;
       if (error.message.contains('already registered')) {
-        errorMessage = 'This email is already registered. Try signing in instead.';
+        errorMessage =
+            'This email is already registered. Try signing in instead.';
       } else if (error.message.contains('weak_password')) {
         errorMessage = 'Password is too weak. Please use a stronger password.';
       }
@@ -518,8 +544,7 @@ class _SignupScreenState extends State<SignupScreen> {
                                   _agreeToTerms = value ?? false;
                                 });
                               },
-                        activeColor:
-                            Color.fromARGB(255, 0, 176, 80),
+                        activeColor: Color.fromARGB(255, 0, 176, 80),
                       ),
                       Expanded(
                         child: RichText(
@@ -532,6 +557,7 @@ class _SignupScreenState extends State<SignupScreen> {
                               const TextSpan(text: 'I agree to the '),
                               TextSpan(
                                 text: 'Terms',
+                                recognizer: _termsTap,
                                 style: TextStyle(
                                   color: Color.fromARGB(255, 0, 176, 80),
                                   fontWeight: FontWeight.w600,
@@ -540,6 +566,7 @@ class _SignupScreenState extends State<SignupScreen> {
                               const TextSpan(text: ' and '),
                               TextSpan(
                                 text: 'Privacy Policy',
+                                recognizer: _privacyTap,
                                 style: TextStyle(
                                   color: Color.fromARGB(255, 0, 176, 80),
                                   fontWeight: FontWeight.w600,
@@ -562,8 +589,7 @@ class _SignupScreenState extends State<SignupScreen> {
                           ? null
                           : _handleSignUp,
                       style: ElevatedButton.styleFrom(
-                        backgroundColor:
-                            Color.fromARGB(255, 0, 176, 80),
+                        backgroundColor: Color.fromARGB(255, 0, 176, 80),
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(12),
                         ),
@@ -628,4 +654,3 @@ class _SignupScreenState extends State<SignupScreen> {
     );
   }
 }
-

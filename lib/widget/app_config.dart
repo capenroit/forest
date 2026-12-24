@@ -18,7 +18,11 @@ class AppConfig {
     return 'http://localhost:3000';
   }
 
+  /// Public pages served from web/ (see web/terms.html, web/privacy.html).
+  static const String siteUrl = 'https://iforest.capenro.workers.dev';
+  static const String termsUrl = '$siteUrl/terms';
+  static const String privacyUrl = '$siteUrl/privacy';
+
   // TODO: Update this when you have a production domain
   // static const String productionSiteUrl = 'https://your-app-domain.com';
 }
-
