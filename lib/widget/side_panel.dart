@@ -18,6 +18,7 @@ import '../screens/tree_growing_page.dart';
 import '../screens/tree_survival_monitoring_page.dart';
 import '../service/auth_session.dart';
 import '../service/offline_sync_service.dart';
+import 'account_deletion.dart';
 
 class SidePanel extends StatefulWidget {
   const SidePanel({super.key});
@@ -90,7 +91,90 @@ class _SidePanelState extends State<SidePanel> {
     );
   }
 
-  Future<bool> _checkConnectivityNow() => OfflineSyncService.hasInternetConnection();
+  void _showUserDetails() {
+    final user = AuthSession.currentUser;
+    final name = (user?.name ?? '').trim();
+    final divisionLabel = _divisionNames[user?.divisionTypeId];
+    final accessLevelLabel = _accessLevelNames[user?.accessLevel];
+
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (sheetContext) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              CircleAvatar(
+                radius: 32,
+                backgroundColor: const Color.fromARGB(255, 0, 176, 80),
+                child: Text(
+                  name.isNotEmpty ? name[0].toUpperCase() : 'U',
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontWeight: FontWeight.bold,
+                    fontSize: 26,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              Text(
+                name.isNotEmpty ? name : 'User',
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontSize: 20,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              const SizedBox(height: 12),
+              _detailRow(Icons.email_outlined, 'Email',
+                  (user?.email ?? '').isNotEmpty ? user!.email : '—'),
+              _detailRow(Icons.badge_outlined, 'Role', accessLevelLabel ?? '—'),
+              _detailRow(Icons.account_tree_outlined, 'Division',
+                  divisionLabel ?? '—'),
+              if ((user?.status ?? '').isNotEmpty)
+                _detailRow(
+                    Icons.verified_user_outlined, 'Status', user!.status),
+              const SizedBox(height: 16),
+              OutlinedButton.icon(
+                onPressed: user == null
+                    ? null
+                    : () {
+                        Navigator.pop(sheetContext);
+                        confirmAndDeleteAccount(context);
+                      },
+                icon: const Icon(Icons.delete_forever),
+                label: const Text('Delete my account'),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: Colors.red,
+                  side: const BorderSide(color: Colors.red),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _detailRow(IconData icon, String label, String value) {
+    return ListTile(
+      dense: true,
+      contentPadding: EdgeInsets.zero,
+      leading: Icon(icon),
+      title: Text(label, style: const TextStyle(fontSize: 12)),
+      subtitle: Text(
+        value,
+        style: const TextStyle(fontSize: 15, color: Colors.black87),
+      ),
+    );
+  }
+
+  Future<bool> _checkConnectivityNow() =>
+      OfflineSyncService.hasInternetConnection();
 
   @override
   Widget build(BuildContext context) {
@@ -202,73 +286,83 @@ class _SidePanelState extends State<SidePanel> {
               ),
               child: Row(
                 children: [
-                  // Avatar
-                  CircleAvatar(
-                    radius: 20,
-                    backgroundColor: const Color.fromARGB(255, 0, 176, 80),
-                    child: Text(
-                      initial,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontWeight: FontWeight.bold,
-                        fontSize: 16,
+                  // Avatar — tap to see account details
+                  GestureDetector(
+                    onTap: _showUserDetails,
+                    child: Tooltip(
+                      message: 'Account details',
+                      child: CircleAvatar(
+                        radius: 20,
+                        backgroundColor: const Color.fromARGB(255, 0, 176, 80),
+                        child: Text(
+                          initial,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontWeight: FontWeight.bold,
+                            fontSize: 16,
+                          ),
+                        ),
                       ),
                     ),
                   ),
                   const SizedBox(width: 10),
                   // Name + status
                   Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          displayName,
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 14,
-                            fontWeight: FontWeight.w600,
-                          ),
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        if (roleSubtitle.isNotEmpty) ...[
-                          const SizedBox(height: 2),
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: _showUserDetails,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
                           Text(
-                            roleSubtitle,
+                            displayName,
                             style: const TextStyle(
-                              color: Colors.white70,
-                              fontSize: 11,
-                              fontWeight: FontWeight.w500,
+                              color: Colors.white,
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600,
                             ),
                             overflow: TextOverflow.ellipsis,
                           ),
-                        ],
-                        const SizedBox(height: 2),
-                        Row(
-                          children: [
-                            Container(
-                              width: 7,
-                              height: 7,
-                              decoration: BoxDecoration(
-                                color: _isOnline
-                                    ? const Color(0xFF4ADE80)
-                                    : Colors.red.shade300,
-                                shape: BoxShape.circle,
-                              ),
-                            ),
-                            const SizedBox(width: 5),
+                          if (roleSubtitle.isNotEmpty) ...[
+                            const SizedBox(height: 2),
                             Text(
-                              _isOnline ? 'Online' : 'Offline',
-                              style: TextStyle(
-                                color: _isOnline
-                                    ? const Color(0xFF4ADE80)
-                                    : Colors.red.shade300,
-                                fontSize: 12,
+                              roleSubtitle,
+                              style: const TextStyle(
+                                color: Colors.white70,
+                                fontSize: 11,
+                                fontWeight: FontWeight.w500,
                               ),
+                              overflow: TextOverflow.ellipsis,
                             ),
                           ],
-                        ),
-                      ],
+                          const SizedBox(height: 2),
+                          Row(
+                            children: [
+                              Container(
+                                width: 7,
+                                height: 7,
+                                decoration: BoxDecoration(
+                                  color: _isOnline
+                                      ? const Color(0xFF4ADE80)
+                                      : Colors.red.shade300,
+                                  shape: BoxShape.circle,
+                                ),
+                              ),
+                              const SizedBox(width: 5),
+                              Text(
+                                _isOnline ? 'Online' : 'Offline',
+                                style: TextStyle(
+                                  color: _isOnline
+                                      ? const Color(0xFF4ADE80)
+                                      : Colors.red.shade300,
+                                  fontSize: 12,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                   // Sign out button
@@ -372,8 +466,8 @@ class _SidePanelState extends State<SidePanel> {
           ),
         );
       }),
-      _buildNavItem(Icons.monitor_heart_rounded,
-          "Monitoring of Mangrove Survival", () {
+      _buildNavItem(
+          Icons.monitor_heart_rounded, "Monitoring of Mangrove Survival", () {
         Navigator.pop(context);
         Navigator.push(
           context,

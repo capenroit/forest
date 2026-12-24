@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+
 import '../widget/side_panel.dart';
 import 'setting_mangrove_page.dart';
 import 'setting_nursery_attendant_page.dart';
@@ -43,7 +44,8 @@ class _SettingsPageState extends State<SettingsPage> {
               onTap: () {
                 Navigator.push(
                   context,
-                  MaterialPageRoute(builder: (_) => const SettingSeedlingPage()),
+                  MaterialPageRoute(
+                      builder: (_) => const SettingSeedlingPage()),
                 );
               },
             ),
@@ -53,13 +55,13 @@ class _SettingsPageState extends State<SettingsPage> {
             child: ListTile(
               leading: const Icon(Icons.forest),
               title: const Text('Mangrove List'),
-              subtitle:
-                  const Text('Manage mangrove species names and details'),
+              subtitle: const Text('Manage mangrove species names and details'),
               trailing: const Icon(Icons.chevron_right),
               onTap: () {
                 Navigator.push(
                   context,
-                  MaterialPageRoute(builder: (_) => const SettingMangrovePage()),
+                  MaterialPageRoute(
+                      builder: (_) => const SettingMangrovePage()),
                 );
               },
             ),
@@ -110,4 +112,3 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 }
-
