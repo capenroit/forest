@@ -4,39 +4,185 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Delete your iForest account</title>
+  <meta name="description" content="How to delete your iForest account and what happens to your data.">
   <style>
-    body { font-family: system-ui, sans-serif; max-width: 640px; margin: 40px auto; padding: 0 16px; color: #25273b; line-height: 1.55; }
-    h1 { color: #1f674e; }
-    code { background: #f1f2f6; padding: 1px 5px; border-radius: 4px; }
+    :root {
+      --green-dark: #1f674e;
+      --green: #43a047;
+      --ink: #1f2430;
+      --muted: #5d6475;
+      --line: #e4e8ee;
+      --bg: #f4f7f5;
+      --red: #c62828;
+      --red-bg: #fdecec;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      color: var(--ink);
+      background: var(--bg);
+      line-height: 1.6;
+    }
+    header {
+      background: linear-gradient(135deg, var(--green-dark), var(--green));
+      color: #fff;
+      padding: 48px 20px 88px;
+      text-align: center;
+    }
+    .brand {
+      display: inline-block;
+      font-weight: 700;
+      letter-spacing: .04em;
+      background: rgba(255, 255, 255, .16);
+      padding: 4px 14px;
+      border-radius: 999px;
+      font-size: .9rem;
+    }
+    header h1 { margin: 16px 0 8px; font-size: clamp(1.7rem, 5vw, 2.4rem); line-height: 1.2; }
+    header p { margin: 0 auto; max-width: 520px; opacity: .92; }
+    main { max-width: 720px; margin: -56px auto 48px; padding: 0 16px; }
+    .card {
+      background: #fff;
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      padding: 24px;
+      margin-bottom: 16px;
+      box-shadow: 0 4px 18px rgba(31, 103, 78, .07);
+    }
+    .card h2 { margin: 0 0 16px; font-size: 1.15rem; }
+    ol.steps { list-style: none; margin: 0; padding: 0; counter-reset: step; }
+    ol.steps li {
+      counter-increment: step;
+      position: relative;
+      padding: 2px 0 18px 48px;
+    }
+    ol.steps li:last-child { padding-bottom: 0; }
+    ol.steps li::before {
+      content: counter(step);
+      position: absolute;
+      left: 0;
+      top: 0;
+      width: 34px;
+      height: 34px;
+      border-radius: 50%;
+      background: var(--green-dark);
+      color: #fff;
+      font-weight: 700;
+      display: grid;
+      place-items: center;
+    }
+    ol.steps li:not(:last-child)::after {
+      content: "";
+      position: absolute;
+      left: 16px;
+      top: 38px;
+      bottom: 4px;
+      width: 2px;
+      background: var(--line);
+    }
+    .hint { color: var(--muted); font-size: .92rem; display: block; }
+    code {
+      background: #eef2f0;
+      border: 1px solid var(--line);
+      padding: 1px 7px;
+      border-radius: 6px;
+      font-size: .92em;
+    }
+    .grid { display: grid; gap: 16px; grid-template-columns: 1fr 1fr; }
+    @media (max-width: 600px) { .grid { grid-template-columns: 1fr; } }
+    .grid .card { margin: 0; }
+    .tag {
+      display: inline-block;
+      font-size: .75rem;
+      font-weight: 700;
+      letter-spacing: .05em;
+      text-transform: uppercase;
+      padding: 3px 10px;
+      border-radius: 999px;
+      margin-bottom: 10px;
+    }
+    .tag.del { background: var(--red-bg); color: var(--red); }
+    .tag.keep { background: #e6f4ea; color: var(--green-dark); }
+    ul.list { margin: 0; padding-left: 20px; }
+    ul.list li { margin-bottom: 8px; }
+    .warn {
+      display: flex;
+      gap: 12px;
+      background: var(--red-bg);
+      border: 1px solid #f5c2c2;
+      color: #7a1c1c;
+      border-radius: 16px;
+      padding: 16px 20px;
+    }
+    .warn strong { display: block; }
+    .warn svg { flex: none; margin-top: 2px; }
+    footer { text-align: center; color: var(--muted); font-size: .85rem; padding: 0 16px 40px; }
+    footer a { color: var(--green-dark); }
   </style>
 </head>
 <body>
-  <h1>Delete your iForest account</h1>
-  <p>You can delete your iForest account yourself, in the app or on the web.</p>
+  <header>
+    <span class="brand">iForest</span>
+    <h1>Delete your account</h1>
+    <p>You can delete your iForest account yourself, right in the app or on the web. It only takes a minute.</p>
+  </header>
 
-  <h2>How to delete it</h2>
-  <ol>
-    <li>Open iForest (the Android app, or this website) and sign in.
-        If you forgot your password, use <em>Forgot password?</em> on the sign-in screen first.</li>
-    <li>Open the menu and tap your profile icon at the bottom.</li>
-    <li>Choose <strong>Delete my account</strong>, type <code>DELETE</code> and confirm.</li>
-  </ol>
+  <main>
+    <section class="card">
+      <h2>How to delete your account</h2>
+      <ol class="steps">
+        <li>
+          <strong>Sign in to iForest</strong>
+          <span class="hint">Use the Android app or this website. If you forgot your password, choose
+            <em>Forgot password?</em> on the sign-in screen first.</span>
+        </li>
+        <li>
+          <strong>Tap your profile icon</strong>
+          <span class="hint">Open the menu and tap your profile icon at the bottom.</span>
+        </li>
+        <li>
+          <strong>Choose Delete my account</strong>
+          <span class="hint">Type <code>DELETE</code> to confirm. Your account is removed right away.</span>
+        </li>
+      </ol>
+    </section>
 
-  <h2>What is deleted</h2>
-  <ul>
-    <li>Your sign-in (email address and password).</li>
-    <li>Your profile: name, email, role and division.</li>
-    <li>Data saved on your device by the app is cleared when you sign out.</li>
-  </ul>
+    <div class="grid">
+      <section class="card">
+        <span class="tag del">Deleted</span>
+        <ul class="list">
+          <li>Your sign-in (email address and password)</li>
+          <li>Your profile: name, email, role and division</li>
+          <li>Data saved on your device by the app, which is cleared when you sign out</li>
+        </ul>
+      </section>
+      <section class="card">
+        <span class="tag keep">Kept</span>
+        <ul class="list">
+          <li>Field records you entered (for example tree planting, surveys and seedling transactions)
+            stay with your organisation, because they are part of its resource-management data.
+            After deletion they are no longer linked to a profile with your name or email.</li>
+        </ul>
+      </section>
+    </div>
 
-  <h2>What is kept</h2>
-  <ul>
-    <li>Field records you entered (for example tree planting, surveys and seedling transactions)
-        stay with your organisation, because they are part of its resource-management data.
-        After deletion they are no longer linked to a profile with your name or email.</li>
-  </ul>
+    <div class="warn" role="note" style="margin-top:16px">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+           stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/>
+        <path d="M12 9v4M12 17h.01"/>
+      </svg>
+      <div>
+        <strong>Deletion is permanent</strong>
+        It cannot be undone. An account that is the only Admin cannot be deleted until another member is
+        made an Admin.
+      </div>
+    </div>
+  </main>
 
-  <p>Deletion is permanent and cannot be undone. An account that is the only Admin cannot be deleted
-     until another member is made an Admin.</p>
+  <footer>
+    <a href="/privacy">Privacy Policy</a> &middot; <a href="/terms">Terms of Use</a>
+  </footer>
 </body>
 </html>
